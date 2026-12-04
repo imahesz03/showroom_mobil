@@ -272,7 +272,7 @@ $pesananTerbaru = mysqli_query($koneksi, "
                                     Mobil Tersedia Terbaru
                                 </h6>
 
-                                <a href="../pembeli_mobil/lihat_mobil.php" class="btn btn-sm btn-primary">
+                                <a href="../pembeli/lihat_mobil.php" class="btn btn-sm btn-primary">
                                     Lihat Semua
                                 </a>
                             </div>
