@@ -131,7 +131,14 @@ $page = basename($_SERVER['PHP_SELF']);
         </a>
     </li>
 
-    <li class="nav-item <?= ($page == 'penawaran_mobil.php') ? 'active' : ''; ?>">
+    <li class="nav-item <?= ($page == 'tambah_mobil.php') ? 'active' : ''; ?>">
+        <a class="nav-link ajax-link" href="../penjual/tambah_mobil.php">
+            <i class="fas fa-fw fa-plus-circle"></i>
+            <span>Tambah Mobil</span>
+        </a>
+    </li>
+
+    <li class="nav-item <?= ($page == 'penawaran_mobil.php' || $page == 'tambah_penawaran.php' || $page == 'detail_mobil.php') ? 'active' : ''; ?>">
         <a class="nav-link ajax-link" href="../penjual/penawaran_mobil.php">
             <i class="fas fa-fw fa-handshake"></i>
             <span>Penawaran Mobil</span>
@@ -206,6 +213,9 @@ document.addEventListener("DOMContentLoaded", function() {
         if (targetLink) {
             const parentLi = targetLink.closest(".nav-item");
             if (parentLi) parentLi.classList.add("active");
+        } else if (currentFile === "tambah_penawaran.php" || currentFile === "detail_mobil.php") {
+            const penawaranLink = document.querySelector(`.sidebar a[href*="penawaran_mobil.php"]`);
+            if (penawaranLink) penawaranLink.closest(".nav-item")?.classList.add("active");
         }
     }
 

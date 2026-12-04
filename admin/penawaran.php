@@ -37,6 +37,8 @@ $data = mysqli_query($koneksi, "
         p.no_hp AS no_hp_penjual,
         m.nama_mobil,
         m.tahun,
+        m.stok,
+        m.status AS status_mobil,
         m.harga AS harga_asli,
         m.foto
     FROM penawaran pn
@@ -93,7 +95,7 @@ if (!$data) {
                     <div class="alert alert-success alert-dismissible fade show shadow-sm" role="alert">
                         <i class="fas fa-check-circle mr-2"></i><?= $_SESSION['success']; unset($_SESSION['success']); ?>
                         <button type="button" class="close" data-dismiss="alert" aria-label="Close">
-                            <span aria-hidden="true">&times;</span>
+                            <span aria-hidden="true">×</span>
                         </button>
                     </div>
                 <?php endif; ?>
@@ -102,7 +104,7 @@ if (!$data) {
                     <div class="alert alert-danger alert-dismissible fade show shadow-sm" role="alert">
                         <i class="fas fa-exclamation-circle mr-2"></i><?= $_SESSION['error']; unset($_SESSION['error']); ?>
                         <button type="button" class="close" data-dismiss="alert" aria-label="Close">
-                            <span aria-hidden="true">&times;</span>
+                            <span aria-hidden="true">×</span>
                         </button>
                     </div>
                 <?php endif; ?>
@@ -145,8 +147,8 @@ if (!$data) {
                                     <thead class="bg-light text-dark text-uppercase small font-weight-bold">
                                         <tr>
                                             <th class="text-center py-3" style="width: 5%;">No</th>
-                                            <th class="py-3" style="width: 23%;">Penjual</th>
-                                            <th class="py-3" style="width: 25%;">Mobil</th>
+                                            <th class="py-3" style="width: 22%;">Penjual</th>
+                                            <th class="py-3" style="width: 26%;">Mobil</th>
                                             <th class="text-right py-3" style="width: 17%;">Nilai Tawar</th>
                                             <th class="text-center py-3" style="width: 15%;">Status</th>
                                             <th class="text-center py-3" style="width: 15%;">Aksi</th>
@@ -174,9 +176,10 @@ if (!$data) {
                                             $textStatus = "Ditolak";
                                         }
 
-                                        $hargaAsli = (float)$row['harga_asli'];
-                                        $hargaTawar = (float)$row['harga_tawar'];
+                                        $hargaAsli = (float)($row['harga_asli'] ?? 0);
+                                        $hargaTawar = (float)($row['harga_tawar'] ?? 0);
                                         $metode = $row['metode_pembayaran'] ?? '';
+                                        $foto = !empty($row['foto']) ? "../uploads/" . $row['foto'] : "../assets/img/no-image.png";
                                         
                                         $bolehCetak = ($status == 'diterima' && ($metode == 'tunai' || ($metode == 'transfer' && !empty($row['bukti_pembayaran']))));
                                     ?>
@@ -196,15 +199,28 @@ if (!$data) {
                                             </td>
 
                                             <td class="align-middle">
-                                                <div class="font-weight-bold text-gray-800 mb-0">
-                                                    <?= htmlspecialchars($row['nama_mobil'] ?? '-'); ?>
+                                                <div class="d-flex align-items-center">
+                                                    <img src="<?= htmlspecialchars($foto); ?>"
+                                                         alt="<?= htmlspecialchars($row['nama_mobil'] ?? 'Mobil'); ?>"
+                                                         class="rounded mr-3 border"
+                                                         style="width: 56px; height: 42px; object-fit: cover;">
+                                                    <div>
+                                                        <div class="font-weight-bold text-gray-800 mb-0">
+                                                            <?= htmlspecialchars($row['nama_mobil'] ?? '-'); ?>
+                                                        </div>
+                                                        <small class="text-muted d-block">
+                                                            Tahun <?= htmlspecialchars($row['tahun'] ?? '-'); ?> • Stok: <?= (int)($row['stok'] ?? 0); ?> • <?= ucfirst(htmlspecialchars($row['status_mobil'] ?? 'tersedia')); ?>
+                                                        </small>
+                                                        <div class="small text-muted font-italic" style="font-size: 85%;">
+                                                            Harga Buka: <?= rupiah($hargaAsli); ?>
+                                                        </div>
+                                                    </div>
                                                 </div>
-                                                <small class="text-muted d-block mb-1">
-                                                    Tahun <?= htmlspecialchars($row['tahun'] ?? '-'); ?>
-                                                </small>
-                                                <div class="small text-muted font-italic" style="font-size: 85%;">
-                                                    Harga Buka: <?= rupiah($hargaAsli); ?>
-                                                </div>
+                                                <?php if (!empty($row['catatan'])) : ?>
+                                                    <div class="small text-muted mt-1" style="font-size: 85%;">
+                                                        <strong>Catatan Penjual:</strong> <?= htmlspecialchars($row['catatan']); ?>
+                                                    </div>
+                                                <?php endif; ?>
                                             </td>
 
                                             <td class="align-middle text-right">
@@ -275,7 +291,7 @@ if (!$data) {
                                                             <div class="modal-header bg-light border-bottom">
                                                                 <h5 class="modal-title font-weight-bold text-gray-800" style="font-size: 1rem;">Validasi Penawaran Masuk</h5>
                                                                 <button type="button" class="close" data-dismiss="modal" aria-label="Close">
-                                                                    <span aria-hidden="true">&times;</span>
+                                                                    <span aria-hidden="true">×</span>
                                                                 </button>
                                                             </div>
                                                             <div class="modal-body text-left p-4">

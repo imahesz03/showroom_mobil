@@ -24,8 +24,8 @@ if(isset($_GET['hapus'])){
 
 $data = mysqli_query($koneksi, "
     SELECT 
-        m.id_mobil, m.nama_mobil, m.tahun, m.harga, m.foto,
-        pn.id_penawaran, pn.status
+        m.id_mobil, m.nama_mobil, m.tahun, m.harga, m.stok, m.status AS status_mobil, m.foto,
+        pn.id_penawaran, pn.harga_tawar, pn.status
     FROM mobil m
     LEFT JOIN penawaran pn ON m.id_mobil = pn.id_mobil AND pn.id_penjual = '$id_penjual'
     WHERE m.id_penjual = '$id_penjual' 
@@ -54,7 +54,12 @@ $data = mysqli_query($koneksi, "
         <div id="content">
             <?php include "../includes/topbar.php"; ?>
             <div class="container-fluid">
-                <h1 class="h3 mb-4 text-gray-800">Daftar Mobil Milik Saya</h1>
+                <div class="d-sm-flex align-items-center justify-content-between mb-4">
+                    <h1 class="h3 mb-0 text-gray-800">Daftar Mobil Milik Saya</h1>
+                    <a href="tambah_mobil.php" class="btn btn-primary btn-sm shadow-sm">
+                        <i class="fas fa-plus fa-sm text-white-50"></i> Tambah Mobil
+                    </a>
+                </div>
 
                 <?php if(isset($_SESSION['success'])){ ?>
                     <div class="alert alert-success"><?= $_SESSION['success']; unset($_SESSION['success']); ?></div>
@@ -74,35 +79,51 @@ $data = mysqli_query($koneksi, "
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    <?php while($row = mysqli_fetch_assoc($data)){ 
-                                        $foto = !empty($row['foto']) ? "../uploads/" . $row['foto'] : "../assets/img/no-image.png";
-                                    ?>
-                                    <tr>
-                                        <td><img src="<?= $foto ?>" class="mobil-img" onclick="previewImage('<?= $foto ?>', '<?= $row['nama_mobil'] ?>')"></td>
-                                        <td><strong><?= $row['nama_mobil'] ?></strong><br><small><?= $row['tahun'] ?></small></td>
-                                        <td>Rp <?= number_format($row['harga'], 0, ',', '.') ?></td>
-                                        <td>
-                                            <?php if(empty($row['id_penawaran'])): ?>
-                                                <span class="badge badge-secondary">Belum ada penawaran</span>
-                                            <?php else: ?>
-                                                <span class="badge badge-<?= ($row['status']=='diterima')?'success':(($row['status']=='ditolak')?'danger':'warning') ?>">
-                                                    <?= ucfirst($row['status']) ?>
-                                                </span>
-                                            <?php endif; ?>
-                                        </td>
-                                        <td>
-                                            <a href="detail_mobil.php?id=<?= $row['id_mobil'] ?>" class="btn btn-sm btn-info mb-1"><i class="fas fa-info-circle"></i> Detail</a>
-                                            
-                                            <?php if(empty($row['id_penawaran'])): ?>
-                                                <a href="tambah_penawaran.php?id_mobil=<?= $row['id_mobil'] ?>" class="btn btn-sm btn-primary mb-1">Tawar Mobil</a>
-                                            <?php else: ?>
-                                                <a href="#" class="btn btn-sm btn-secondary mb-1 disabled" aria-disabled="true" style="pointer-events: none;">Tawar Mobil</a>
-                                                <?php if($row['status'] == 'menunggu'): ?>
-                                                    <a href="penawaran_mobil.php?hapus=<?= $row['id_penawaran'] ?>" class="btn btn-sm btn-danger mb-1" onclick="return confirm('Yakin hapus?')">Hapus</a>
+                                    <?php if(mysqli_num_rows($data) > 0){ ?>
+                                        <?php while($row = mysqli_fetch_assoc($data)){ 
+                                            $foto = !empty($row['foto']) ? "../uploads/" . $row['foto'] : "../assets/img/no-image.png";
+                                        ?>
+                                        <tr>
+                                            <td><img src="<?= htmlspecialchars($foto) ?>" class="mobil-img" onclick="previewImage('<?= htmlspecialchars($foto) ?>', '<?= htmlspecialchars($row['nama_mobil']) ?>')"></td>
+                                            <td>
+                                                <strong><?= htmlspecialchars($row['nama_mobil']) ?></strong><br>
+                                                <small><?= htmlspecialchars($row['tahun']) ?></small>
+                                            </td>
+                                            <td>
+                                                Rp <?= number_format($row['harga'], 0, ',', '.') ?>
+                                                <?php if(!empty($row['harga_tawar'])){ ?>
+                                                    <br><small class="text-muted">Tawar: Rp <?= number_format($row['harga_tawar'], 0, ',', '.') ?></small>
+                                                <?php } ?>
+                                            </td>
+                                            <td>
+                                                <?php if(empty($row['id_penawaran'])): ?>
+                                                    <span class="badge badge-secondary">Belum ada penawaran</span>
+                                                <?php else: ?>
+                                                    <span class="badge badge-<?= ($row['status']=='diterima')?'success':(($row['status']=='ditolak')?'danger':'warning') ?>">
+                                                        <?= ucfirst($row['status']) ?>
+                                                    </span>
                                                 <?php endif; ?>
-                                            <?php endif; ?>
-                                        </td>
-                                    </tr>
+                                            </td>
+                                            <td>
+                                                <a href="detail_mobil.php?id=<?= $row['id_mobil'] ?>" class="btn btn-sm btn-info mb-1"><i class="fas fa-info-circle"></i> Detail</a>
+                                                
+                                                <?php if(empty($row['id_penawaran']) && ($row['status_mobil'] ?? 'tersedia') == 'tersedia'): ?>
+                                                    <a href="tambah_penawaran.php?id_mobil=<?= $row['id_mobil'] ?>" class="btn btn-sm btn-primary mb-1">Tawar Mobil</a>
+                                                <?php else: ?>
+                                                    <a href="#" class="btn btn-sm btn-secondary mb-1 disabled" aria-disabled="true" style="pointer-events: none;">Tawar Mobil</a>
+                                                    <?php if($row['status'] == 'menunggu'): ?>
+                                                        <a href="penawaran_mobil.php?hapus=<?= $row['id_penawaran'] ?>" class="btn btn-sm btn-danger mb-1" onclick="return confirm('Yakin hapus?')">Hapus</a>
+                                                    <?php endif; ?>
+                                                <?php endif; ?>
+                                            </td>
+                                        </tr>
+                                        <?php } ?>
+                                    <?php } else { ?>
+                                        <tr>
+                                            <td colspan="5" class="text-center text-muted py-4">
+                                                Belum ada mobil. Klik <strong>Tambah Mobil</strong> untuk menambahkan mobil yang ingin dijual.
+                                            </td>
+                                        </tr>
                                     <?php } ?>
                                 </tbody>
                             </table>
@@ -119,7 +140,7 @@ $data = mysqli_query($koneksi, "
         <div class="modal-content">
             <div class="modal-header">
                 <h5 class="modal-title" id="modalTitle">Foto Mobil</h5>
-                <button type="button" class="close" data-dismiss="modal" aria-label="Close"><span aria-hidden="true">&times;</span></button>
+                <button type="button" class="close" data-dismiss="modal" aria-label="Close"><span aria-hidden="true">×</span></button>
             </div>
             <div class="modal-body text-center">
                 <img id="modalImage" src="" class="img-fluid" style="max-height: 500px;">
