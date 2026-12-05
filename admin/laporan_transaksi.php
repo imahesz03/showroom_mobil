@@ -1,45 +1,45 @@
 <?php
 session_start();
-include "../config/koneksi.php";
+require_once "../config/koneksi.php";
 
 date_default_timezone_set('Asia/Jakarta');
 
-if (!isset($_SESSION['role']) || $_SESSION['role'] != "admin") {
+if (!isset($_SESSION['role']) || $_SESSION['role'] !== 'admin') {
     header("Location: ../auth/login.php");
     exit;
 }
 
-$tanggal_awal  = $_GET['tanggal_awal'] ?? date('Y-m-01');
-$tanggal_akhir = $_GET['tanggal_akhir'] ?? date('Y-m-d');
-$status        = $_GET['status'] ?? 'semua';
-$keyword       = $_GET['keyword'] ?? '';
-
-$tanggal_awal_safe  = mysqli_real_escape_string($koneksi, $tanggal_awal);
-$tanggal_akhir_safe = mysqli_real_escape_string($koneksi, $tanggal_akhir);
-$status_safe        = mysqli_real_escape_string($koneksi, $status);
-$keyword_safe       = mysqli_real_escape_string($koneksi, $keyword);
-
-$where = "
-    WHERE DATE(p.tanggal_pesan) BETWEEN '$tanggal_awal_safe' AND '$tanggal_akhir_safe'
-";
-
-if ($status_safe != "semua") {
-    $where .= " AND p.status = '$status_safe'";
+function isValidDateYmd(string $date): bool
+{
+    $dt = DateTime::createFromFormat('Y-m-d', $date);
+    return $dt !== false && $dt->format('Y-m-d') === $date;
 }
 
-if ($keyword_safe != "") {
-    $where .= "
-        AND (
-            pb.nama LIKE '%$keyword_safe%' OR
-            m.nama_mobil LIKE '%$keyword_safe%' OR
-            py.metode_bayar LIKE '%$keyword_safe%' OR
-            p.status LIKE '%$keyword_safe%'
-        )
-    ";
+$defaultAwal  = date('Y-m-01');
+$defaultAkhir = date('Y-m-d');
+
+$tanggalAwal  = $_GET['tanggal_awal'] ?? $defaultAwal;
+$tanggalAkhir = $_GET['tanggal_akhir'] ?? $defaultAkhir;
+$status       = $_GET['status'] ?? 'semua';
+$keyword      = trim($_GET['keyword'] ?? '');
+
+if (!isValidDateYmd($tanggalAwal)) {
+    $tanggalAwal = $defaultAwal;
+}
+if (!isValidDateYmd($tanggalAkhir)) {
+    $tanggalAkhir = $defaultAkhir;
+}
+if ($tanggalAwal > $tanggalAkhir) {
+    [$tanggalAwal, $tanggalAkhir] = [$tanggalAkhir, $tanggalAwal];
 }
 
-$queryTransaksi = mysqli_query($koneksi, "
-    SELECT 
+$allowedStatuses = ['semua', 'booking', 'dp', 'lunas', 'batal'];
+if (!in_array($status, $allowedStatuses, true)) {
+    $status = 'semua';
+}
+
+$sql = "
+    SELECT
         p.id_pemesanan,
         p.tanggal_pesan,
         p.total_harga,
@@ -52,382 +52,573 @@ $queryTransaksi = mysqli_query($koneksi, "
     LEFT JOIN pembeli pb ON p.id_pembeli = pb.id_pembeli
     LEFT JOIN mobil m ON p.id_mobil = m.id_mobil
     LEFT JOIN pembayaran py ON p.id_pemesanan = py.id_pemesanan
-    $where
-    ORDER BY p.tanggal_pesan DESC
-");
+    WHERE DATE(p.tanggal_pesan) BETWEEN ? AND ?
+";
 
-$totalTransaksi = 0;
-$totalPendapatan = 0;
+$params = [$tanggalAwal, $tanggalAkhir];
+$types  = 'ss';
+
+if ($status !== 'semua') {
+    $sql .= " AND p.status = ?";
+    $params[] = $status;
+    $types    .= 's';
+}
+
+if ($keyword !== '') {
+    $like = "%{$keyword}%";
+    $sql .= "
+        AND (
+            pb.nama LIKE ?
+            OR m.nama_mobil LIKE ?
+            OR py.metode_bayar LIKE ?
+            OR p.status LIKE ?
+        )
+    ";
+    $params = array_merge($params, [$like, $like, $like, $like]);
+    $types  .= 'ssss';
+}
+
+$sql .= " ORDER BY p.tanggal_pesan DESC";
+
+$stmt = mysqli_prepare($koneksi, $sql);
+mysqli_stmt_bind_param($stmt, $types, ...$params);
+mysqli_stmt_execute($stmt);
+$resultTransaksi = mysqli_stmt_get_result($stmt);
 
 $dataTransaksi = [];
+$totalTransaksi = 0;
+$jumlahLunas = 0;
+$totalPendapatan = 0.0;
 
-if ($queryTransaksi) {
-    while ($row = mysqli_fetch_assoc($queryTransaksi)) {
-        $dataTransaksi[] = $row;
-        $totalTransaksi++;
+while ($row = mysqli_fetch_assoc($resultTransaksi)) {
+    $dataTransaksi[] = $row;
+    $totalTransaksi++;
 
-        if (($row['status_pemesanan'] ?? '') == 'lunas') {
-            $totalPendapatan += $row['total_harga'];
-        }
+    if (($row['status_pemesanan'] ?? '') === 'lunas') {
+        $jumlahLunas++;
+        $totalPendapatan += (float) ($row['total_harga'] ?? 0);
     }
 }
+
+$statusMap = [
+    'lunas'   => ['label' => 'Lunas',   'class' => 'status-success'],
+    'booking' => ['label' => 'Booking', 'class' => 'status-warning'],
+    'dp'      => ['label' => 'DP',      'class' => 'status-info'],
+    'batal'   => ['label' => 'Batal',   'class' => 'status-danger'],
+];
+
+$tanggalCetak    = date('d/m/Y H:i') . ' WIB';
+$tanggalTtd      = date('d F Y');
+$periodeLabel    = date('d/m/Y', strtotime($tanggalAwal)) . ' - ' . date('d/m/Y', strtotime($tanggalAkhir));
+$filterStatusLbl = ucfirst($status);
 ?>
-
 <!DOCTYPE html>
-<html>
+<html lang="id">
 <head>
-    <title>Laporan Transaksi</title>
-
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    
+    <title>Laporan Transaksi</title>
+
     <link href="../assets/vendor/fontawesome-free/css/all.min.css" rel="stylesheet">
     <link href="../assets/css/sb-admin-2.min.css" rel="stylesheet">
     <link href="../assets/css/admin.css" rel="stylesheet">
 
     <style>
-        .page-title{
-            font-weight:700;
-            color:#2e3648;
+        .page-title {
+            font-weight: 700;
+            color: #2e3648;
         }
 
-        .page-subtitle{
-            color:#6c757d;
-            font-size:14px;
+        .page-subtitle {
+            color: #6c757d;
+            font-size: 0.875rem;
         }
 
-        .filter-card{
-            border-radius:10px;
+        .summary-card {
+            border: 1px solid #e3e6f0;
+            border-radius: 10px;
+            box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
+            height: 100%;
         }
 
-        .table th{
-            font-size:13px;
-            color:#4e5d78;
-            background:#f8f9fc;
-            white-space:nowrap;
+        .summary-card .card-body {
+            padding: 16px 20px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
         }
 
-        .table td{
-            font-size:14px;
-            vertical-align:middle;
-            color:#333;
+        .summary-label {
+            font-size: 0.8rem;
+            font-weight: 600;
+            color: #6c757d;
+            margin-bottom: 4px;
         }
 
-        .status-box{
-            display:inline-block;
-            min-width:90px;
-            padding:5px 10px;
-            border-radius:6px;
-            background:#f1f3f7;
-            color:#333;
-            font-weight:600;
-            text-align:center;
-            font-size:13px;
+        .summary-value {
+            font-size: 1.45rem;
+            font-weight: 700;
+            color: #2e3648;
+            line-height: 1.15;
         }
 
-        .status-success{
-            background:#eafaf1;
-            color:#1e7e34;
+        .summary-icon {
+            width: 42px;
+            height: 42px;
+            border-radius: 10px;
+            background: #eef2ff;
+            color: #4e73df;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 1.1rem;
+            flex-shrink: 0;
         }
 
-        .status-warning{
-            background:#fff8e1;
-            color:#9a6a00;
+        .card {
+            border-radius: 10px;
         }
 
-        .status-info{
-            background:#eaf6fb;
-            color:#117a8b;
+        .table th {
+            font-size: 0.8rem;
+            font-weight: 700;
+            color: #4e5d78;
+            background-color: #f8f9fc;
+            white-space: nowrap;
+            vertical-align: middle;
         }
 
-        .status-danger{
-            background:#fdecec;
-            color:#b02a37;
+        .table td {
+            font-size: 0.875rem;
+            color: #2e3648;
+            vertical-align: middle;
         }
 
-        .status-secondary{
-            background:#f1f3f7;
-            color:#555;
+        .status-badge {
+            display: inline-block;
+            min-width: 88px;
+            padding: 4px 10px;
+            border-radius: 6px;
+            background-color: #f1f3f9;
+            color: #2e3648;
+            font-weight: 600;
+            font-size: 0.8rem;
+            text-align: center;
         }
 
-        @media print{
+        .status-success {
+            background-color: #eafaf1;
+            color: #1e7e34;
+        }
+
+        .status-warning {
+            background-color: #fff8e1;
+            color: #9a6a00;
+        }
+
+        .status-info {
+            background-color: #eaf6fb;
+            color: #117a8b;
+        }
+
+        .status-danger {
+            background-color: #fdecec;
+            color: #b02a37;
+        }
+
+        .print-only {
+            display: none;
+        }
+
+        @media print {
+            @page {
+                size: A4 landscape;
+                margin: 14mm 15mm;
+            }
+
+            html, body {
+                width: 100%;
+                background: #fff !important;
+                color: #000 !important;
+                font-family: "Times New Roman", Times, serif;
+                font-size: 11pt;
+                -webkit-print-color-adjust: exact;
+                print-color-adjust: exact;
+            }
+
+            #accordionSidebar,
             .sidebar,
             .topbar,
-            .btn,
-            .filter-laporan{
-                display:none !important;
+            .navbar,
+            .no-print {
+                display: none !important;
             }
 
-            body{
-                background:#fff !important;
+            #wrapper,
+            #content-wrapper,
+            #content,
+            .container-fluid,
+            .card,
+            .card-body {
+                width: 100% !important;
+                margin: 0 !important;
+                padding: 0 !important;
+                border: none !important;
+                border-radius: 0 !important;
+                box-shadow: none !important;
+                background: transparent !important;
             }
 
-            .card{
-                box-shadow:none !important;
-                border:none !important;
+            .print-only {
+                display: block !important;
             }
 
-            .container-fluid{
-                padding:0 !important;
+            .kop-laporan {
+                text-align: center;
+                border-bottom: 3px double #000;
+                padding-bottom: 10px;
+                margin-bottom: 12px;
+            }
+
+            .kop-laporan h2 {
+                font-size: 15pt;
+                font-weight: 700;
+                margin: 0 0 4px;
+                text-transform: uppercase;
+                letter-spacing: 0.5px;
+                color: #000;
+            }
+
+            .kop-laporan p {
+                font-size: 10pt;
+                margin: 0;
+                color: #000;
+            }
+
+            .info-cetak {
+                display: flex !important;
+                justify-content: space-between;
+                align-items: center;
+                font-size: 10pt;
+                margin-bottom: 12px;
+                color: #000;
+            }
+
+            .table-responsive {
+                overflow: visible !important;
+            }
+
+            table.table {
+                width: 100% !important;
+                border-collapse: collapse !important;
+                border: 1px solid #000 !important;
+                margin-bottom: 16px !important;
+            }
+
+            table.table thead {
+                display: table-header-group;
+            }
+
+            table.table tr {
+                break-inside: avoid;
+                page-break-inside: avoid;
+            }
+
+            table.table th,
+            table.table td {
+                border: 1px solid #000 !important;
+                border-radius: 0 !important;
+                padding: 6px 8px !important;
+                font-size: 10pt !important;
+                color: #000 !important;
+                white-space: normal !important;
+            }
+
+            table.table th {
+                background-color: #e9ecef !important;
+                font-weight: 700 !important;
+                text-align: center !important;
+            }
+
+            .status-badge {
+                background: transparent !important;
+                padding: 0 !important;
+                min-width: 0;
+                font-weight: 600;
+                font-size: 10pt;
+                color: #000 !important;
+            }
+
+            .ttd-laporan {
+                display: flex !important;
+                justify-content: flex-end;
+                width: 100%;
+                margin-top: 20px;
+                break-inside: avoid;
+            }
+
+            .ttd-box {
+                width: 230px;
+                text-align: center;
+                font-size: 10.5pt;
+                color: #000;
+            }
+
+            .ttd-space {
+                height: 64px;
             }
         }
     </style>
 </head>
-
 <body id="page-top">
 
 <div id="wrapper">
-
     <?php include '../includes/sidebar_admin.php'; ?>
 
     <div id="content-wrapper" class="d-flex flex-column">
-
         <div id="content">
-
             <?php include '../includes/topbar.php'; ?>
 
             <div class="container-fluid">
 
-                <div class="d-sm-flex align-items-center justify-content-between mb-4">
+                <!-- Header Khusus Cetak -->
+                <div class="print-only">
+                    <div class="kop-laporan">
+                        <h2>Laporan Transaksi Showroom Mobil</h2>
+                        <p>Rekapitulasi Pemesanan, Metode Pembayaran &amp; Pendapatan</p>
+                    </div>
+                    <div class="info-cetak">
+                        <div>
+                            <strong>Periode:</strong> <?= htmlspecialchars($periodeLabel); ?>
+                            &nbsp;|&nbsp;
+                            <strong>Status:</strong> <?= htmlspecialchars($filterStatusLbl); ?>
+                            &nbsp;|&nbsp;
+                            <strong>Total Transaksi:</strong> <?= $totalTransaksi; ?>
+                            &nbsp;|&nbsp;
+                            <strong>Pendapatan Lunas:</strong> Rp <?= number_format($totalPendapatan, 0, ',', '.'); ?>
+                        </div>
+                        <div>
+                            <strong>Dicetak:</strong> <?= htmlspecialchars($tanggalCetak); ?>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Header Halaman Web -->
+                <div class="d-sm-flex align-items-center justify-content-between mb-4 no-print">
                     <div>
                         <h1 class="h3 mb-1 page-title">Laporan Transaksi</h1>
                         <p class="mb-0 page-subtitle">
-                            Daftar transaksi pemesanan dan pembayaran showroom mobil.
+                            Daftar transaksi pemesanan dan pembayaran showroom mobil berdasarkan periode.
                         </p>
                     </div>
-
-                    <button onclick="window.print()" class="btn btn-primary btn-sm shadow-sm">
-                        <i class="fas fa-print mr-1"></i>
-                        Cetak Laporan
+                    <button type="button" onclick="window.print()" class="btn btn-primary btn-sm shadow-sm mt-2 mt-sm-0">
+                        <i class="fas fa-print mr-1"></i> Cetak Laporan
                     </button>
                 </div>
 
-                <div class="card shadow-sm mb-4 filter-laporan filter-card">
+                <!-- Kartu Ringkasan -->
+                <div class="row mb-4 no-print">
+                    <div class="col-md-4 mb-3 mb-md-0">
+                        <div class="card summary-card">
+                            <div class="card-body">
+                                <div>
+                                    <div class="summary-label">Total Transaksi (Filter)</div>
+                                    <div class="summary-value"><?= $totalTransaksi; ?></div>
+                                </div>
+                                <div class="summary-icon">
+                                    <i class="fas fa-file-invoice"></i>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="col-md-4 mb-3 mb-md-0">
+                        <div class="card summary-card">
+                            <div class="card-body">
+                                <div>
+                                    <div class="summary-label">Transaksi Lunas</div>
+                                    <div class="summary-value"><?= $jumlahLunas; ?></div>
+                                </div>
+                                <div class="summary-icon">
+                                    <i class="fas fa-check-circle"></i>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="col-md-4">
+                        <div class="card summary-card">
+                            <div class="card-body">
+                                <div>
+                                    <div class="summary-label">Total Pendapatan Lunas</div>
+                                    <div class="summary-value">Rp <?= number_format($totalPendapatan, 0, ',', '.'); ?></div>
+                                </div>
+                                <div class="summary-icon">
+                                    <i class="fas fa-money-bill-wave"></i>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Filter Laporan -->
+                <div class="card shadow-sm mb-4 no-print">
                     <div class="card-body">
-
-                        <form method="GET">
-
+                        <form method="GET" action="">
                             <div class="row align-items-end">
-
                                 <div class="col-md-3 mb-3 mb-md-0">
-                                    <label class="font-weight-bold text-gray-700">
-                                        Tanggal Awal
-                                    </label>
-
-                                    <input type="date"
-                                           name="tanggal_awal"
-                                           class="form-control"
-                                           value="<?= htmlspecialchars($tanggal_awal); ?>">
+                                    <label for="tanggal_awal" class="font-weight-bold text-gray-700">Tanggal Awal</label>
+                                    <input
+                                        type="date"
+                                        id="tanggal_awal"
+                                        name="tanggal_awal"
+                                        class="form-control"
+                                        value="<?= htmlspecialchars($tanggalAwal); ?>"
+                                    >
                                 </div>
 
                                 <div class="col-md-3 mb-3 mb-md-0">
-                                    <label class="font-weight-bold text-gray-700">
-                                        Tanggal Akhir
-                                    </label>
-
-                                    <input type="date"
-                                           name="tanggal_akhir"
-                                           class="form-control"
-                                           value="<?= htmlspecialchars($tanggal_akhir); ?>">
+                                    <label for="tanggal_akhir" class="font-weight-bold text-gray-700">Tanggal Akhir</label>
+                                    <input
+                                        type="date"
+                                        id="tanggal_akhir"
+                                        name="tanggal_akhir"
+                                        class="form-control"
+                                        value="<?= htmlspecialchars($tanggalAkhir); ?>"
+                                    >
                                 </div>
 
                                 <div class="col-md-3 mb-3 mb-md-0">
-                                    <label class="font-weight-bold text-gray-700">
-                                        Status Transaksi
-                                    </label>
-
-                                    <select name="status" class="form-control">
-
-                                        <option value="semua" <?= ($status == 'semua') ? 'selected' : ''; ?>>
-                                            Semua
-                                        </option>
-
-                                        <option value="booking" <?= ($status == 'booking') ? 'selected' : ''; ?>>
-                                            Booking
-                                        </option>
-
-                                        <option value="dp" <?= ($status == 'dp') ? 'selected' : ''; ?>>
-                                            DP
-                                        </option>
-
-                                        <option value="lunas" <?= ($status == 'lunas') ? 'selected' : ''; ?>>
-                                            Lunas
-                                        </option>
-
-                                        <option value="batal" <?= ($status == 'batal') ? 'selected' : ''; ?>>
-                                            Batal
-                                        </option>
-
+                                    <label for="status" class="font-weight-bold text-gray-700">Status Transaksi</label>
+                                    <select id="status" name="status" class="form-control">
+                                        <option value="semua" <?= $status === 'semua' ? 'selected' : ''; ?>>Semua</option>
+                                        <option value="booking" <?= $status === 'booking' ? 'selected' : ''; ?>>Booking</option>
+                                        <option value="dp" <?= $status === 'dp' ? 'selected' : ''; ?>>DP</option>
+                                        <option value="lunas" <?= $status === 'lunas' ? 'selected' : ''; ?>>Lunas</option>
+                                        <option value="batal" <?= $status === 'batal' ? 'selected' : ''; ?>>Batal</option>
                                     </select>
                                 </div>
 
                                 <div class="col-md-3 mb-3 mb-md-0">
-                                    <label class="font-weight-bold text-gray-700">
-                                        Cari Transaksi
-                                    </label>
-
-                                    <input type="text"
-                                           name="keyword"
-                                           class="form-control"
-                                           placeholder="Nama pembeli / mobil..."
-                                           value="<?= htmlspecialchars($keyword); ?>">
+                                    <label for="keyword" class="font-weight-bold text-gray-700">Cari Transaksi</label>
+                                    <input
+                                        type="text"
+                                        id="keyword"
+                                        name="keyword"
+                                        class="form-control"
+                                        placeholder="Nama pembeli / mobil..."
+                                        value="<?= htmlspecialchars($keyword); ?>"
+                                    >
                                 </div>
-
                             </div>
 
                             <div class="mt-3">
-
                                 <button type="submit" class="btn btn-success">
-                                    <i class="fas fa-search mr-1"></i>
-                                    Cari
+                                    <i class="fas fa-search mr-1"></i> Cari
                                 </button>
-
                                 <a href="laporan_transaksi.php" class="btn btn-secondary">
                                     Reset
                                 </a>
-
                             </div>
-
                         </form>
-
                     </div>
                 </div>
 
+                <!-- Tabel Data Transaksi -->
                 <div class="card shadow-sm mb-4">
-
-                    <div class="card-header py-3 d-flex justify-content-between align-items-center bg-white">
-
+                    <div class="card-header py-3 d-flex justify-content-between align-items-center bg-white no-print">
                         <h6 class="m-0 font-weight-bold text-primary">
                             Detail Data Transaksi
                         </h6>
-
                         <span class="text-muted small">
-                            <?= date('d/m/Y H:i'); ?> WIB
+                            <?= htmlspecialchars($tanggalCetak); ?>
                         </span>
-
                     </div>
 
                     <div class="card-body">
-
                         <div class="table-responsive">
-
                             <table class="table table-bordered table-hover mb-0">
-
                                 <thead>
                                     <tr>
-                                        <th>No</th>
-                                        <th>Tanggal</th>
+                                        <th class="text-center" style="width: 50px;">No</th>
+                                        <th style="width: 145px;">Tanggal</th>
                                         <th>Pembeli</th>
                                         <th>Mobil</th>
-                                        <th>Total Harga</th>
-                                        <th>Metode Bayar</th>
-                                        <th>Status Transaksi</th>
+                                        <th class="text-right" style="width: 165px;">Total Harga</th>
+                                        <th class="text-center" style="width: 135px;">Metode Bayar</th>
+                                        <th class="text-center" style="width: 130px;">Status Transaksi</th>
                                     </tr>
                                 </thead>
-
                                 <tbody>
-
-                                    <?php if (count($dataTransaksi) > 0): ?>
-
-                                        <?php $no = 1; ?>
-
-                                        <?php foreach ($dataTransaksi as $row): ?>
-
+                                    <?php if (!empty($dataTransaksi)): ?>
+                                        <?php foreach ($dataTransaksi as $index => $row): ?>
+                                            <?php
+                                            $rawStatus = strtolower(trim((string) ($row['status_pemesanan'] ?? '')));
+                                            $badgeInfo = $statusMap[$rawStatus] ?? [
+                                                'label' => $rawStatus !== '' ? ucfirst($rawStatus) : '-',
+                                                'class' => '',
+                                            ];
+                                            $tglFormatted = !empty($row['tanggal_pesan'])
+                                                ? date('d/m/Y H:i', strtotime($row['tanggal_pesan']))
+                                                : '-';
+                                            $metodeBayar  = !empty($row['metode_bayar'])
+                                                ? ucfirst(htmlspecialchars($row['metode_bayar']))
+                                                : 'Cash';
+                                            ?>
                                             <tr>
-
-                                                <td><?= $no++; ?></td>
-
-                                                <td>
-                                                    <?= !empty($row['tanggal_pesan']) ? date('d/m/Y H:i', strtotime($row['tanggal_pesan'])) : '-'; ?>
+                                                <td class="text-center"><?= $index + 1; ?></td>
+                                                <td><?= htmlspecialchars($tglFormatted); ?></td>
+                                                <td class="font-weight-bold"><?= htmlspecialchars($row['nama_pembeli'] ?? '-'); ?></td>
+                                                <td><?= htmlspecialchars($row['nama_mobil'] ?? '-'); ?></td>
+                                                <td class="text-right">Rp <?= number_format((float) ($row['total_harga'] ?? 0), 0, ',', '.'); ?></td>
+                                                <td class="text-center"><?= $metodeBayar; ?></td>
+                                                <td class="text-center">
+                                                    <span class="status-badge <?= htmlspecialchars($badgeInfo['class']); ?>">
+                                                        <?= htmlspecialchars($badgeInfo['label']); ?>
+                                                    </span>
                                                 </td>
-
-                                                <td class="font-weight-bold">
-                                                    <?= htmlspecialchars($row['nama_pembeli'] ?? '-'); ?>
-                                                </td>
-
-                                                <td>
-                                                    <?= htmlspecialchars($row['nama_mobil'] ?? '-'); ?>
-                                                </td>
-
-                                                <td>
-                                                    Rp <?= number_format($row['total_harga'] ?? 0, 0, ',', '.'); ?>
-                                                </td>
-
-                                                <td>
-                                                    <?= !empty($row['metode_bayar']) ? htmlspecialchars($row['metode_bayar']) : 'cash'; ?>
-                                                </td>
-
-                                                <td>
-                                                    <?php if (($row['status_pemesanan'] ?? '') == 'lunas'): ?>
-                                                        <span class="status-box status-success">Lunas</span>
-                                                    <?php elseif (($row['status_pemesanan'] ?? '') == 'booking'): ?>
-                                                        <span class="status-box status-warning">Booking</span>
-                                                    <?php elseif (($row['status_pemesanan'] ?? '') == 'dp'): ?>
-                                                        <span class="status-box status-info">DP</span>
-                                                    <?php elseif (($row['status_pemesanan'] ?? '') == 'batal'): ?>
-                                                        <span class="status-box status-danger">Batal</span>
-                                                    <?php else: ?>
-                                                        <span class="status-box status-secondary">-</span>
-                                                    <?php endif; ?>
-                                                </td>
-
                                             </tr>
-
                                         <?php endforeach; ?>
-
                                     <?php else: ?>
-
                                         <tr>
-                                            <td colspan="8" class="text-center text-muted py-4">
+                                            <td colspan="7" class="text-center text-muted py-4">
                                                 Data transaksi tidak ditemukan.
                                             </td>
                                         </tr>
-
                                     <?php endif; ?>
-
                                 </tbody>
-
                                 <tfoot>
-                                    <tr>
-                                        <th colspan="4" class="text-right">
-                                            Total Transaksi
-                                        </th>
-
-                                        <th colspan="4">
-                                            <?= $totalTransaksi; ?> Data
-                                        </th>
+                                    <tr class="bg-light">
+                                        <th colspan="4" class="text-right">Total Transaksi</th>
+                                        <th colspan="3"><?= $totalTransaksi; ?> Data</th>
                                     </tr>
-
-                                    <tr>
-                                        <th colspan="4" class="text-right">
-                                            Total Pendapatan Lunas
-                                        </th>
-
-                                        <th colspan="4">
-                                            Rp <?= number_format($totalPendapatan, 0, ',', '.'); ?>
-                                        </th>
+                                    <tr class="bg-light">
+                                        <th colspan="4" class="text-right">Total Pendapatan Lunas</th>
+                                        <th colspan="3">Rp <?= number_format($totalPendapatan, 0, ',', '.'); ?></th>
                                     </tr>
                                 </tfoot>
-
                             </table>
-
                         </div>
-
                     </div>
+                </div>
 
+                <!-- Tanda Tangan Khusus Cetak -->
+                <div class="print-only">
+                    <div class="ttd-laporan">
+                        <div class="ttd-box">
+                            <div>Mengetahui, <?= htmlspecialchars($tanggalTtd); ?></div>
+                            <div><strong>Admin Showroom</strong></div>
+                            <div class="ttd-space"></div>
+                            <div>( _______________________ )</div>
+                        </div>
+                    </div>
                 </div>
 
             </div>
-
         </div>
-
     </div>
-
 </div>
 
 <script src="../assets/vendor/jquery/jquery.min.js"></script>
 <script src="../assets/vendor/bootstrap/js/bootstrap.bundle.min.js"></script>
 <script src="../assets/js/sb-admin-2.min.js"></script>
-
 </body>
 </html>

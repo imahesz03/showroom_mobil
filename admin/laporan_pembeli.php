@@ -1,29 +1,18 @@
 <?php
 session_start();
-include "../config/koneksi.php";
+require_once "../config/koneksi.php";
 
 date_default_timezone_set('Asia/Jakarta');
 
-if (!isset($_SESSION['role']) || $_SESSION['role'] != "admin") {
+if (!isset($_SESSION['role']) || $_SESSION['role'] !== 'admin') {
     header("Location: ../auth/login.php");
     exit;
 }
 
-$keyword = $_GET['keyword'] ?? '';
-$keyword_safe = mysqli_real_escape_string($koneksi, $keyword);
+$keyword = trim($_GET['keyword'] ?? '');
 
-$whereKeyword = "";
-if ($keyword_safe != "") {
-    $whereKeyword = "
-        WHERE 
-        pb.nama LIKE '%$keyword_safe%' OR
-        pb.no_hp LIKE '%$keyword_safe%' OR
-        pb.alamat LIKE '%$keyword_safe%' OR
-        u.username LIKE '%$keyword_safe%'
-    ";
-}
-
-$queryPembeli = mysqli_query($koneksi, "
+// Query utama data pembeli + rekap status pemesanan
+$sql = "
     SELECT 
         pb.id_pembeli,
         pb.nama,
@@ -31,45 +20,77 @@ $queryPembeli = mysqli_query($koneksi, "
         pb.no_hp,
         u.username,
         COUNT(p.id_pemesanan) AS total_pemesanan,
-        SUM(CASE WHEN p.status = 'booking' THEN 1 ELSE 0 END) AS total_booking,
-        SUM(CASE WHEN p.status = 'dp' THEN 1 ELSE 0 END) AS total_dp,
-        SUM(CASE WHEN p.status = 'lunas' THEN 1 ELSE 0 END) AS total_lunas,
-        SUM(CASE WHEN p.status = 'batal' THEN 1 ELSE 0 END) AS total_batal
+        COALESCE(SUM(CASE WHEN p.status = 'booking' THEN 1 ELSE 0 END), 0) AS total_booking,
+        COALESCE(SUM(CASE WHEN p.status = 'dp' THEN 1 ELSE 0 END), 0) AS total_dp,
+        COALESCE(SUM(CASE WHEN p.status = 'lunas' THEN 1 ELSE 0 END), 0) AS total_lunas,
+        COALESCE(SUM(CASE WHEN p.status = 'batal' THEN 1 ELSE 0 END), 0) AS total_batal
     FROM pembeli pb
     LEFT JOIN users u ON pb.id_user = u.id_user
     LEFT JOIN pemesanan p ON pb.id_pembeli = p.id_pembeli
-    $whereKeyword
+";
+
+$params = [];
+$types  = '';
+
+if ($keyword !== '') {
+    $like = "%{$keyword}%";
+    $sql .= "
+        WHERE pb.nama LIKE ?
+           OR pb.no_hp LIKE ?
+           OR pb.alamat LIKE ?
+           OR u.username LIKE ?
+    ";
+    $params = [$like, $like, $like, $like];
+    $types  = 'ssss';
+}
+
+$sql .= "
     GROUP BY pb.id_pembeli, pb.nama, pb.alamat, pb.no_hp, u.username
     ORDER BY pb.id_pembeli DESC
-");
+";
 
-$totalPembeli = mysqli_num_rows(mysqli_query($koneksi, "SELECT * FROM pembeli"));
+$stmt = mysqli_prepare($koneksi, $sql);
+if ($types !== '') {
+    mysqli_stmt_bind_param($stmt, $types, ...$params);
+}
+mysqli_stmt_execute($stmt);
+$resultPembeli = mysqli_stmt_get_result($stmt);
 
-$totalPembeliTransaksi = mysqli_num_rows(mysqli_query($koneksi, "
-    SELECT DISTINCT id_pembeli 
-    FROM pemesanan 
-    WHERE id_pembeli IS NOT NULL
-"));
+$rows = [];
+while ($row = mysqli_fetch_assoc($resultPembeli)) {
+    $rows[] = $row;
+}
 
-$totalPembeliLunas = mysqli_num_rows(mysqli_query($koneksi, "
-    SELECT DISTINCT id_pembeli 
-    FROM pemesanan 
-    WHERE status = 'lunas' AND id_pembeli IS NOT NULL
-"));
+// Ringkasan statistik global
+$summarySql = "
+    SELECT
+        (SELECT COUNT(*) FROM pembeli) AS total_pembeli,
+        (SELECT COUNT(DISTINCT id_pembeli) FROM pemesanan WHERE id_pembeli IS NOT NULL) AS pembeli_transaksi,
+        (SELECT COUNT(DISTINCT id_pembeli) FROM pemesanan WHERE status = 'lunas' AND id_pembeli IS NOT NULL) AS pembeli_lunas
+";
+$summary = mysqli_fetch_assoc(mysqli_query($koneksi, $summarySql)) ?? [
+    'total_pembeli'     => 0,
+    'pembeli_transaksi' => 0,
+    'pembeli_lunas'     => 0,
+];
+
+$totalPembeli          = (int) $summary['total_pembeli'];
+$totalPembeliTransaksi = (int) $summary['pembeli_transaksi'];
+$totalPembeliLunas     = (int) $summary['pembeli_lunas'];
+$tanggalCetak          = date('d/m/Y H:i') . ' WIB';
+$tanggalTtd            = date('d F Y');
 ?>
-
 <!DOCTYPE html>
 <html lang="id">
 <head>
-    <title>Laporan Data Pembeli</title>
-
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    
+    <title>Laporan Data Pembeli</title>
+
     <link href="../assets/vendor/fontawesome-free/css/all.min.css" rel="stylesheet">
     <link href="../assets/css/sb-admin-2.min.css" rel="stylesheet">
     <link href="../assets/css/admin.css" rel="stylesheet">
-    
+
     <style>
         .page-title {
             font-weight: 700;
@@ -78,74 +99,78 @@ $totalPembeliLunas = mysqli_num_rows(mysqli_query($koneksi, "
 
         .page-subtitle {
             color: #6c757d;
-            font-size: 14px;
+            font-size: 0.875rem;
         }
 
         .summary-card {
             border: 1px solid #e3e6f0;
             border-radius: 10px;
-            box-shadow: 0 3px 10px rgba(0,0,0,0.04);
+            box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
             height: 100%;
         }
 
         .summary-card .card-body {
-            padding: 18px 20px;
+            padding: 16px 20px;
             display: flex;
             align-items: center;
             justify-content: space-between;
         }
 
         .summary-label {
-            font-size: 13px;
+            font-size: 0.8rem;
+            font-weight: 600;
             color: #6c757d;
             margin-bottom: 4px;
-            font-weight: 600;
         }
 
         .summary-value {
-            font-size: 26px;
+            font-size: 1.5rem;
             font-weight: 700;
             color: #2e3648;
-            line-height: 1;
+            line-height: 1.1;
         }
 
         .summary-icon {
             width: 42px;
             height: 42px;
             border-radius: 10px;
-            background: #f1f3f7;
+            background: #eef2ff;
+            color: #4e73df;
             display: flex;
             align-items: center;
             justify-content: center;
-            color: #4e73df;
-            font-size: 18px;
+            font-size: 1.1rem;
+            flex-shrink: 0;
         }
 
-        .filter-card {
+        .card {
             border-radius: 10px;
         }
 
         .table th {
-            font-size: 13px;
+            font-size: 0.8rem;
+            font-weight: 700;
             color: #4e5d78;
-            background: #f8f9fc;
+            background-color: #f8f9fc;
             white-space: nowrap;
+            vertical-align: middle;
         }
 
         .table td {
-            font-size: 14px;
+            font-size: 0.875rem;
+            color: #2e3648;
             vertical-align: middle;
-            color: #333;
         }
 
-        .number-box {
+        .badge-count {
             display: inline-block;
             min-width: 32px;
             padding: 4px 8px;
             border-radius: 6px;
-            background: #f1f3f7;
-            color: #333;
+            background-color: #f1f3f9;
+            color: #2e3648;
             font-weight: 600;
+            font-size: 0.82rem;
             text-align: center;
         }
 
@@ -160,45 +185,29 @@ $totalPembeliLunas = mysqli_num_rows(mysqli_query($koneksi, "
             }
 
             html, body {
-                width: 100% !important;
+                width: 100%;
                 background: #fff !important;
                 color: #000 !important;
-                font-family: "Times New Roman", Times, serif !important;
-                font-size: 11pt !important;
-                -webkit-print-color-adjust: exact !important;
-                print-color-adjust: exact !important;
+                font-family: "Times New Roman", Times, serif;
+                font-size: 11pt;
+                -webkit-print-color-adjust: exact;
+                print-color-adjust: exact;
             }
 
-            body #accordionSidebar,
-            body .sidebar,
-            body .topbar,
-            body .navbar,
-            body .no-print,
-            body .btn,
-            body .filter-laporan,
-            body .filter-card,
-            body .card.filter-card,
-            body .card.filter-laporan,
-            body .card-header,
-            body form,
-            body input,
-            body select,
-            body label {
+            #accordionSidebar,
+            .sidebar,
+            .topbar,
+            .navbar,
+            .no-print {
                 display: none !important;
-                visibility: hidden !important;
-                height: 0 !important;
-                margin: 0 !important;
-                padding: 0 !important;
-                border: none !important;
             }
 
-            body #wrapper,
-            body #content-wrapper,
-            body #content,
-            body .container-fluid,
-            body .card,
-            body .card-body {
-                display: block !important;
+            #wrapper,
+            #content-wrapper,
+            #content,
+            .container-fluid,
+            .card,
+            .card-body {
                 width: 100% !important;
                 margin: 0 !important;
                 padding: 0 !important;
@@ -208,7 +217,7 @@ $totalPembeliLunas = mysqli_num_rows(mysqli_query($koneksi, "
                 background: transparent !important;
             }
 
-            body .print-only {
+            .print-only {
                 display: block !important;
             }
 
@@ -216,13 +225,13 @@ $totalPembeliLunas = mysqli_num_rows(mysqli_query($koneksi, "
                 text-align: center;
                 border-bottom: 3px double #000;
                 padding-bottom: 10px;
-                margin-bottom: 14px;
+                margin-bottom: 12px;
             }
 
             .kop-laporan h2 {
-                font-size: 16pt;
-                font-weight: bold;
-                margin: 0 0 4px 0;
+                font-size: 15pt;
+                font-weight: 700;
+                margin: 0 0 4px;
                 text-transform: uppercase;
                 letter-spacing: 0.5px;
                 color: #000;
@@ -231,75 +240,68 @@ $totalPembeliLunas = mysqli_num_rows(mysqli_query($koneksi, "
             .kop-laporan p {
                 font-size: 10pt;
                 margin: 0;
-                color: #222;
+                color: #000;
             }
 
             .info-cetak {
                 display: flex !important;
                 justify-content: space-between;
+                align-items: center;
                 font-size: 10pt;
                 margin-bottom: 12px;
                 color: #000;
             }
 
-            body .table-responsive {
+            .table-responsive {
                 overflow: visible !important;
-                border-radius: 0 !important;
             }
 
-            body table.table,
-            body table.table thead,
-            body table.table tbody,
-            body table.table tr,
-            body table.table th,
-            body table.table td {
-                border-radius: 0 !important;
-            }
-
-            body table.table {
+            table.table {
                 width: 100% !important;
                 border-collapse: collapse !important;
-                margin-bottom: 16px !important;
                 border: 1px solid #000 !important;
+                margin-bottom: 16px !important;
             }
 
-            body table.table thead {
+            table.table thead {
                 display: table-header-group;
             }
 
-            body table.table tr {
+            table.table tr {
                 break-inside: avoid;
                 page-break-inside: avoid;
             }
 
-            body table.table th,
-            body table.table td {
+            table.table th,
+            table.table td {
                 border: 1px solid #000 !important;
+                border-radius: 0 !important;
                 padding: 6px 8px !important;
                 font-size: 10pt !important;
                 color: #000 !important;
                 white-space: normal !important;
             }
 
-            body table.table th {
+            table.table th {
                 background-color: #e9ecef !important;
-                font-weight: bold !important;
+                font-weight: 700 !important;
                 text-align: center !important;
             }
 
-            body .number-box {
+            .badge-count {
                 background: transparent !important;
                 padding: 0 !important;
-                min-width: auto !important;
-                font-weight: normal !important;
+                min-width: 0;
+                font-weight: 400;
+                font-size: 10pt;
                 color: #000 !important;
             }
 
-            body .ttd-laporan {
-                width: 100%;
-                margin-top: 24px;
+            .ttd-laporan {
                 display: flex !important;
                 justify-content: flex-end;
+                width: 100%;
+                margin-top: 20px;
                 break-inside: avoid;
             }
 
@@ -311,96 +313,135 @@ $totalPembeliLunas = mysqli_num_rows(mysqli_query($koneksi, "
             }
 
             .ttd-space {
-                height: 65px;
+                height: 64px;
             }
         }
     </style>
 </head>
-
 <body id="page-top">
 
 <div id="wrapper">
-
     <?php include '../includes/sidebar_admin.php'; ?>
 
     <div id="content-wrapper" class="d-flex flex-column">
-
         <div id="content">
-
             <?php include '../includes/topbar.php'; ?>
 
             <div class="container-fluid">
 
-                <!-- Header khusus Print A4 -->
+                <!-- Header Khusus Cetak -->
                 <div class="print-only">
                     <div class="kop-laporan">
-                        <h2>LAPORAN DATA PEMBELI SHOWROOM MOBIL</h2>
-                        <p>Rekapitulasi Data Pelanggan & Riwayat Status Transaksi</p>
+                        <h2>Laporan Data Pembeli Showroom Mobil</h2>
+                        <p>Rekapitulasi Data Pelanggan &amp; Riwayat Status Transaksi</p>
                     </div>
                     <div class="info-cetak">
                         <div>
                             <strong>Total Pembeli:</strong> <?= $totalPembeli; ?>
-                             |  <strong>Pernah Transaksi:</strong> <?= $totalPembeliTransaksi; ?>
-                             |  <strong>Transaksi Lunas:</strong> <?= $totalPembeliLunas; ?>
+                            &nbsp;|&nbsp;
+                            <strong>Pernah Transaksi:</strong> <?= $totalPembeliTransaksi; ?>
+                            &nbsp;|&nbsp;
+                            <strong>Transaksi Lunas:</strong> <?= $totalPembeliLunas; ?>
                         </div>
                         <div>
-                            <strong>Dicetak:</strong> <?= date('d/m/Y H:i'); ?> WIB
+                            <strong>Dicetak:</strong> <?= htmlspecialchars($tanggalCetak); ?>
                         </div>
                     </div>
                 </div>
 
-                <!-- Header Tampilan Web -->
+                <!-- Header Halaman Web -->
                 <div class="d-sm-flex align-items-center justify-content-between mb-4 no-print">
                     <div>
                         <h1 class="h3 mb-1 page-title">Laporan Data Pembeli</h1>
                         <p class="mb-0 page-subtitle">
-                            Ringkasan data pembeli dan jumlah transaksi yang pernah dilakukan.
+                            Ringkasan data pembeli dan jumlah transaksi berdasarkan status pemesanan.
                         </p>
                     </div>
-
-                    <button type="button" onclick="window.print()" class="btn btn-primary btn-sm shadow-sm">
-                        <i class="fas fa-print mr-1"></i>
-                        Cetak Laporan
+                    <button type="button" onclick="window.print()" class="btn btn-primary btn-sm shadow-sm mt-2 mt-sm-0">
+                        <i class="fas fa-print mr-1"></i> Cetak Laporan
                     </button>
                 </div>
 
-                <!-- Form Pencarian (Hanya tampil di web, hilang saat cetak) -->
-                <div class="card shadow-sm mb-4 filter-laporan filter-card no-print">
-                    <div class="card-body">
-                        <form method="GET">
-                            <div class="row align-items-end">
-
-                                <div class="col-md-8 mb-3 mb-md-0">
-                                    <label class="font-weight-bold text-gray-700">Cari Pembeli</label>
-                                    <input type="text" name="keyword" class="form-control"
-                                           placeholder="Cari berdasarkan nama, username, nomor HP, atau alamat..."
-                                           value="<?= htmlspecialchars($keyword); ?>">
+                <!-- Kartu Ringkasan -->
+                <div class="row mb-4 no-print">
+                    <div class="col-md-4 mb-3 mb-md-0">
+                        <div class="card summary-card">
+                            <div class="card-body">
+                                <div>
+                                    <div class="summary-label">Total Pembeli</div>
+                                    <div class="summary-value"><?= $totalPembeli; ?></div>
                                 </div>
+                                <div class="summary-icon">
+                                    <i class="fas fa-users"></i>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="col-md-4 mb-3 mb-md-0">
+                        <div class="card summary-card">
+                            <div class="card-body">
+                                <div>
+                                    <div class="summary-label">Pernah Transaksi</div>
+                                    <div class="summary-value"><?= $totalPembeliTransaksi; ?></div>
+                                </div>
+                                <div class="summary-icon">
+                                    <i class="fas fa-shopping-bag"></i>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="col-md-4">
+                        <div class="card summary-card">
+                            <div class="card-body">
+                                <div>
+                                    <div class="summary-label">Transaksi Lunas</div>
+                                    <div class="summary-value"><?= $totalPembeliLunas; ?></div>
+                                </div>
+                                <div class="summary-icon">
+                                    <i class="fas fa-check-circle"></i>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
 
+                <!-- Filter Pencarian -->
+                <div class="card shadow-sm mb-4 no-print">
+                    <div class="card-body">
+                        <form method="GET" action="">
+                            <div class="row align-items-end">
+                                <div class="col-md-8 mb-3 mb-md-0">
+                                    <label for="keyword" class="font-weight-bold text-gray-700">Cari Pembeli</label>
+                                    <input
+                                        type="text"
+                                        id="keyword"
+                                        name="keyword"
+                                        class="form-control"
+                                        placeholder="Cari berdasarkan nama, username, nomor HP, atau alamat..."
+                                        value="<?= htmlspecialchars($keyword); ?>"
+                                    >
+                                </div>
                                 <div class="col-md-4">
                                     <button type="submit" class="btn btn-success">
-                                        <i class="fas fa-search mr-1"></i>
-                                        Cari
+                                        <i class="fas fa-search mr-1"></i> Cari
                                     </button>
-
                                     <a href="laporan_pembeli.php" class="btn btn-secondary">
                                         Reset
                                     </a>
                                 </div>
-
                             </div>
                         </form>
                     </div>
                 </div>
 
+                <!-- Tabel Data Pembeli -->
                 <div class="card shadow-sm mb-4">
                     <div class="card-header py-3 d-flex justify-content-between align-items-center bg-white no-print">
                         <h6 class="m-0 font-weight-bold text-primary">
                             Detail Data Pembeli
                         </h6>
-
                         <span class="text-muted small">
-                            <?= date('d/m/Y H:i'); ?> WIB
+                            <?= htmlspecialchars($tanggalCetak); ?>
                         </span>
                     </div>
 
@@ -409,7 +450,7 @@ $totalPembeliLunas = mysqli_num_rows(mysqli_query($koneksi, "
                             <table class="table table-bordered table-hover mb-0">
                                 <thead>
                                     <tr>
-                                        <th class="text-center" style="width: 45px;">No</th>
+                                        <th class="text-center" style="width: 50px;">No</th>
                                         <th>Nama Pembeli</th>
                                         <th>Username</th>
                                         <th>No HP</th>
@@ -421,61 +462,32 @@ $totalPembeliLunas = mysqli_num_rows(mysqli_query($koneksi, "
                                         <th class="text-center">Batal</th>
                                     </tr>
                                 </thead>
-
                                 <tbody>
-                                    <?php if ($queryPembeli && mysqli_num_rows($queryPembeli) > 0): ?>
-                                        <?php $no = 1; ?>
-                                        <?php while ($row = mysqli_fetch_assoc($queryPembeli)): ?>
+                                    <?php if (!empty($rows)): ?>
+                                        <?php foreach ($rows as $index => $row): ?>
                                             <tr>
-                                                <td class="text-center"><?= $no++; ?></td>
-
-                                                <td class="font-weight-bold">
-                                                    <?= htmlspecialchars($row['nama'] ?? '-'); ?>
-                                                </td>
-
-                                                <td>
-                                                    <?= htmlspecialchars($row['username'] ?? '-'); ?>
-                                                </td>
-
-                                                <td>
-                                                    <?= htmlspecialchars($row['no_hp'] ?? '-'); ?>
-                                                </td>
-
-                                                <td>
-                                                    <?= htmlspecialchars($row['alamat'] ?? '-'); ?>
-                                                </td>
-
+                                                <td class="text-center"><?= $index + 1; ?></td>
+                                                <td class="font-weight-bold"><?= htmlspecialchars($row['nama'] ?? '-'); ?></td>
+                                                <td><?= htmlspecialchars($row['username'] ?? '-'); ?></td>
+                                                <td><?= htmlspecialchars($row['no_hp'] ?? '-'); ?></td>
+                                                <td><?= htmlspecialchars($row['alamat'] ?? '-'); ?></td>
                                                 <td class="text-center">
-                                                    <span class="number-box">
-                                                        <?= (int)($row['total_pemesanan'] ?? 0); ?>
-                                                    </span>
+                                                    <span class="badge-count"><?= (int) ($row['total_pemesanan'] ?? 0); ?></span>
                                                 </td>
-
                                                 <td class="text-center">
-                                                    <span class="number-box">
-                                                        <?= (int)($row['total_booking'] ?? 0); ?>
-                                                    </span>
+                                                    <span class="badge-count"><?= (int) ($row['total_booking'] ?? 0); ?></span>
                                                 </td>
-
                                                 <td class="text-center">
-                                                    <span class="number-box">
-                                                        <?= (int)($row['total_dp'] ?? 0); ?>
-                                                    </span>
+                                                    <span class="badge-count"><?= (int) ($row['total_dp'] ?? 0); ?></span>
                                                 </td>
-
                                                 <td class="text-center">
-                                                    <span class="number-box">
-                                                        <?= (int)($row['total_lunas'] ?? 0); ?>
-                                                    </span>
+                                                    <span class="badge-count"><?= (int) ($row['total_lunas'] ?? 0); ?></span>
                                                 </td>
-
                                                 <td class="text-center">
-                                                    <span class="number-box">
-                                                        <?= (int)($row['total_batal'] ?? 0); ?>
-                                                    </span>
+                                                    <span class="badge-count"><?= (int) ($row['total_batal'] ?? 0); ?></span>
                                                 </td>
                                             </tr>
-                                        <?php endwhile; ?>
+                                        <?php endforeach; ?>
                                     <?php else: ?>
                                         <tr>
                                             <td colspan="10" class="text-center text-muted py-4">
@@ -484,17 +496,16 @@ $totalPembeliLunas = mysqli_num_rows(mysqli_query($koneksi, "
                                         </tr>
                                     <?php endif; ?>
                                 </tbody>
-
                             </table>
                         </div>
                     </div>
                 </div>
 
-                <!-- Tanda tangan khusus Print A4 -->
+                <!-- Tanda Tangan Khusus Cetak -->
                 <div class="print-only">
                     <div class="ttd-laporan">
                         <div class="ttd-box">
-                            <div>Mengetahui, <?= date('d F Y'); ?></div>
+                            <div>Mengetahui, <?= htmlspecialchars($tanggalTtd); ?></div>
                             <div><strong>Admin Showroom</strong></div>
                             <div class="ttd-space"></div>
                             <div>( _______________________ )</div>
@@ -503,16 +514,12 @@ $totalPembeliLunas = mysqli_num_rows(mysqli_query($koneksi, "
                 </div>
 
             </div>
-
         </div>
-
     </div>
-
 </div>
 
 <script src="../assets/vendor/jquery/jquery.min.js"></script>
 <script src="../assets/vendor/bootstrap/js/bootstrap.bundle.min.js"></script>
 <script src="../assets/js/sb-admin-2.min.js"></script>
-
 </body>
 </html>
