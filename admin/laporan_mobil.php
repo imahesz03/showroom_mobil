@@ -566,7 +566,7 @@ $labelStatus  = ucfirst($status);
                 <div class="print-only">
                     <div class="ttd-laporan">
                         <div class="ttd-box">
-                            <div>Mengetahuii, <?= htmlspecialchars($tanggalTtd); ?></div>
+                            <div>Mengetahuiii, <?= htmlspecialchars($tanggalTtd); ?></div>
                             <div><strong>Admin Showroom</strong></div>
                             <div class="ttd-space"></div>
                             <div>( _______________________ )</div>
