@@ -103,7 +103,7 @@ if(!$data_pengiriman){
 <html lang="id">
 <head>
     <meta charset="UTF-8">
-    <title>Dashboard Kurirrr </title>
+    <title>Dashboard Kurir</title>
 
     <link href="../assets/vendor/fontawesome-free/css/all.min.css" rel="stylesheet">
     <link href="../assets/css/sb-admin-2.min.css" rel="stylesheet">
