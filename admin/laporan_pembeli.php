@@ -11,7 +11,6 @@ if (!isset($_SESSION['role']) || $_SESSION['role'] !== 'admin') {
 
 $keyword = trim($_GET['keyword'] ?? '');
 
-// Query utama data pembeli + rekap status pemesanan
 $sql = "
     SELECT 
         pb.id_pembeli,
@@ -61,14 +60,14 @@ while ($row = mysqli_fetch_assoc($resultPembeli)) {
     $rows[] = $row;
 }
 
-// Ringkasan statistik global
 $summarySql = "
     SELECT
         (SELECT COUNT(*) FROM pembeli) AS total_pembeli,
         (SELECT COUNT(DISTINCT id_pembeli) FROM pemesanan WHERE id_pembeli IS NOT NULL) AS pembeli_transaksi,
         (SELECT COUNT(DISTINCT id_pembeli) FROM pemesanan WHERE status = 'lunas' AND id_pembeli IS NOT NULL) AS pembeli_lunas
 ";
-$summary = mysqli_fetch_assoc(mysqli_query($koneksi, $summarySql)) ?? [
+$summaryResult = mysqli_query($koneksi, $summarySql);
+$summary = ($summaryResult ? mysqli_fetch_assoc($summaryResult) : null) ?? [
     'total_pembeli'     => 0,
     'pembeli_transaksi' => 0,
     'pembeli_lunas'     => 0,
@@ -86,96 +85,12 @@ $tanggalTtd            = date('d F Y');
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Laporan Data Pembeli</title>
-
     <link href="../assets/vendor/fontawesome-free/css/all.min.css" rel="stylesheet">
     <link href="../assets/css/sb-admin-2.min.css" rel="stylesheet">
     <link href="../assets/css/admin.css" rel="stylesheet">
-
     <style>
-        .page-title {
-            font-weight: 700;
-            color: #2e3648;
-        }
-
-        .page-subtitle {
-            color: #6c757d;
-            font-size: 0.875rem;
-        }
-
-        .summary-card {
-            border: 1px solid #e3e6f0;
-            border-radius: 10px;
-            box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
-            height: 100%;
-        }
-
-        .summary-card .card-body {
-            padding: 16px 20px;
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-        }
-
-        .summary-label {
-            font-size: 0.8rem;
-            font-weight: 600;
-            color: #6c757d;
-            margin-bottom: 4px;
-        }
-
-        .summary-value {
-            font-size: 1.5rem;
-            font-weight: 700;
-            color: #2e3648;
-            line-height: 1.1;
-        }
-
-        .summary-icon {
-            width: 42px;
-            height: 42px;
-            border-radius: 10px;
-            background: #eef2ff;
-            color: #4e73df;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            font-size: 1.1rem;
-            flex-shrink: 0;
-        }
-
-        .card {
-            border-radius: 10px;
-        }
-
-        .table th {
-            font-size: 0.8rem;
-            font-weight: 700;
-            color: #4e5d78;
-            background-color: #f8f9fc;
-            white-space: nowrap;
-            vertical-align: middle;
-        }
-
-        .table td {
-            font-size: 0.875rem;
-            color: #2e3648;
-            vertical-align: middle;
-        }
-
-        .badge-count {
-            display: inline-block;
-            min-width: 32px;
-            padding: 4px 8px;
-            border-radius: 6px;
-            background-color: #f1f3f9;
-            color: #2e3648;
-            font-weight: 600;
-            font-size: 0.82rem;
-            text-align: center;
-        }
-
         .print-only {
-            display: none;
+            display: none !important;
         }
 
         @media print {
@@ -198,7 +113,7 @@ $tanggalTtd            = date('d F Y');
             .sidebar,
             .topbar,
             .navbar,
-            .no-print {
+            .d-print-none {
                 display: none !important;
             }
 
@@ -288,15 +203,6 @@ $tanggalTtd            = date('d F Y');
                 text-align: center !important;
             }
 
-            .badge-count {
-                background: transparent !important;
-                padding: 0 !important;
-                min-width: 0;
-                font-weight: 400;
-                font-size: 10pt;
-                color: #000 !important;
-            }
-
             .ttd-laporan {
                 display: flex !important;
                 justify-content: flex-end;
@@ -319,7 +225,6 @@ $tanggalTtd            = date('d F Y');
     </style>
 </head>
 <body id="page-top">
-
 <div id="wrapper">
     <?php include '../includes/sidebar_admin.php'; ?>
 
@@ -328,19 +233,18 @@ $tanggalTtd            = date('d F Y');
             <?php include '../includes/topbar.php'; ?>
 
             <div class="container-fluid">
-
-                <!-- Header Khusus Cetak -->
+                <!-- Kop Cetak (hanya muncul saat print) -->
                 <div class="print-only">
                     <div class="kop-laporan">
                         <h2>Laporan Data Pembeli Showroom Mobil</h2>
-                        <p>Rekapitulasi Data Pelanggan &amp; Riwayat Status Transaksi</p>
+                        <p>Rekapitulasi Data Pelanggan & Riwayat Status Transaksi</p>
                     </div>
                     <div class="info-cetak">
                         <div>
                             <strong>Total Pembeli:</strong> <?= $totalPembeli; ?>
-                            &nbsp;|&nbsp;
+                             | 
                             <strong>Pernah Transaksi:</strong> <?= $totalPembeliTransaksi; ?>
-                            &nbsp;|&nbsp;
+                             | 
                             <strong>Transaksi Lunas:</strong> <?= $totalPembeliLunas; ?>
                         </div>
                         <div>
@@ -349,85 +253,59 @@ $tanggalTtd            = date('d F Y');
                     </div>
                 </div>
 
-                <!-- Header Halaman Web -->
-                <div class="d-sm-flex align-items-center justify-content-between mb-4 no-print">
+                <!-- Header Layar -->
+                <div class="d-sm-flex align-items-center justify-content-between mb-4 d-print-none">
                     <div>
-                        <h1 class="h3 mb-1 page-title">Laporan Data Pembeli</h1>
-                        <p class="mb-0 page-subtitle">
-                            Ringkasan data pembeli dan jumlah transaksi berdasarkan status pemesanan.
-                        </p>
+                        <h1 class="h3 mb-0 text-gray-800 font-weight-bold">Laporan Data Pembeli</h1>
+                        <small class="text-muted">Ringkasan data pembeli dan jumlah transaksi berdasarkan status pemesanan.</small>
                     </div>
-                    <button type="button" onclick="window.print()" class="btn btn-primary btn-sm shadow-sm mt-2 mt-sm-0">
+                    <button type="button" onclick="window.print()" class="btn btn-primary btn-sm mt-2 mt-sm-0">
                         <i class="fas fa-print mr-1"></i> Cetak Laporan
                     </button>
                 </div>
 
-                <!-- Kartu Ringkasan -->
-                <div class="row mb-4 no-print">
+                <!-- Ringkasan -->
+                <div class="row mb-4 d-print-none">
                     <div class="col-md-4 mb-3 mb-md-0">
-                        <div class="card summary-card">
-                            <div class="card-body">
-                                <div>
-                                    <div class="summary-label">Total Pembeli</div>
-                                    <div class="summary-value"><?= $totalPembeli; ?></div>
-                                </div>
-                                <div class="summary-icon">
-                                    <i class="fas fa-users"></i>
-                                </div>
+                        <div class="card border-left-primary shadow-sm h-100 py-2">
+                            <div class="card-body py-2">
+                                <div class="text-xs font-weight-bold text-primary text-uppercase mb-1">Total Pembeli</div>
+                                <div class="h5 mb-0 font-weight-bold text-gray-800"><?= $totalPembeli; ?></div>
                             </div>
                         </div>
                     </div>
                     <div class="col-md-4 mb-3 mb-md-0">
-                        <div class="card summary-card">
-                            <div class="card-body">
-                                <div>
-                                    <div class="summary-label">Pernah Transaksi</div>
-                                    <div class="summary-value"><?= $totalPembeliTransaksi; ?></div>
-                                </div>
-                                <div class="summary-icon">
-                                    <i class="fas fa-shopping-bag"></i>
-                                </div>
+                        <div class="card border-left-success shadow-sm h-100 py-2">
+                            <div class="card-body py-2">
+                                <div class="text-xs font-weight-bold text-success text-uppercase mb-1">Pernah Transaksi</div>
+                                <div class="h5 mb-0 font-weight-bold text-gray-800"><?= $totalPembeliTransaksi; ?></div>
                             </div>
                         </div>
                     </div>
                     <div class="col-md-4">
-                        <div class="card summary-card">
-                            <div class="card-body">
-                                <div>
-                                    <div class="summary-label">Transaksi Lunas</div>
-                                    <div class="summary-value"><?= $totalPembeliLunas; ?></div>
-                                </div>
-                                <div class="summary-icon">
-                                    <i class="fas fa-check-circle"></i>
-                                </div>
+                        <div class="card border-left-info shadow-sm h-100 py-2">
+                            <div class="card-body py-2">
+                                <div class="text-xs font-weight-bold text-info text-uppercase mb-1">Transaksi Lunas</div>
+                                <div class="h5 mb-0 font-weight-bold text-gray-800"><?= $totalPembeliLunas; ?></div>
                             </div>
                         </div>
                     </div>
                 </div>
 
                 <!-- Filter Pencarian -->
-                <div class="card shadow-sm mb-4 no-print">
+                <div class="card shadow-sm mb-4 d-print-none">
                     <div class="card-body">
                         <form method="GET" action="">
-                            <div class="row align-items-end">
-                                <div class="col-md-8 mb-3 mb-md-0">
-                                    <label for="keyword" class="font-weight-bold text-gray-700">Cari Pembeli</label>
-                                    <input
-                                        type="text"
-                                        id="keyword"
-                                        name="keyword"
-                                        class="form-control"
-                                        placeholder="Cari berdasarkan nama, username, nomor HP, atau alamat..."
-                                        value="<?= htmlspecialchars($keyword); ?>"
-                                    >
+                            <div class="form-row align-items-end">
+                                <div class="col-md-8 mb-2 mb-md-0">
+                                    <label for="keyword" class="small font-weight-bold">Cari Pembeli</label>
+                                    <input type="text" id="keyword" name="keyword" class="form-control"
+                                           placeholder="Cari berdasarkan nama, username, nomor HP, atau alamat..."
+                                           value="<?= htmlspecialchars($keyword); ?>">
                                 </div>
                                 <div class="col-md-4">
-                                    <button type="submit" class="btn btn-success">
-                                        <i class="fas fa-search mr-1"></i> Cari
-                                    </button>
-                                    <a href="laporan_pembeli.php" class="btn btn-secondary">
-                                        Reset
-                                    </a>
+                                    <button type="submit" class="btn btn-success"><i class="fas fa-search mr-1"></i> Cari</button>
+                                    <a href="laporan_pembeli.php" class="btn btn-secondary">Reset</a>
                                 </div>
                             </div>
                         </form>
@@ -436,19 +314,14 @@ $tanggalTtd            = date('d F Y');
 
                 <!-- Tabel Data Pembeli -->
                 <div class="card shadow-sm mb-4">
-                    <div class="card-header py-3 d-flex justify-content-between align-items-center bg-white no-print">
-                        <h6 class="m-0 font-weight-bold text-primary">
-                            Detail Data Pembeli
-                        </h6>
-                        <span class="text-muted small">
-                            <?= htmlspecialchars($tanggalCetak); ?>
-                        </span>
+                    <div class="card-header py-3 d-flex justify-content-between align-items-center bg-white d-print-none">
+                        <h6 class="m-0 font-weight-bold text-primary">Detail Data Pembeli</h6>
+                        <small class="text-muted"><?= htmlspecialchars($tanggalCetak); ?></small>
                     </div>
-
                     <div class="card-body">
                         <div class="table-responsive">
                             <table class="table table-bordered table-hover mb-0">
-                                <thead>
+                                <thead class="thead-light">
                                     <tr>
                                         <th class="text-center" style="width: 50px;">No</th>
                                         <th>Nama Pembeli</th>
@@ -471,28 +344,16 @@ $tanggalTtd            = date('d F Y');
                                                 <td><?= htmlspecialchars($row['username'] ?? '-'); ?></td>
                                                 <td><?= htmlspecialchars($row['no_hp'] ?? '-'); ?></td>
                                                 <td><?= htmlspecialchars($row['alamat'] ?? '-'); ?></td>
-                                                <td class="text-center">
-                                                    <span class="badge-count"><?= (int) ($row['total_pemesanan'] ?? 0); ?></span>
-                                                </td>
-                                                <td class="text-center">
-                                                    <span class="badge-count"><?= (int) ($row['total_booking'] ?? 0); ?></span>
-                                                </td>
-                                                <td class="text-center">
-                                                    <span class="badge-count"><?= (int) ($row['total_dp'] ?? 0); ?></span>
-                                                </td>
-                                                <td class="text-center">
-                                                    <span class="badge-count"><?= (int) ($row['total_lunas'] ?? 0); ?></span>
-                                                </td>
-                                                <td class="text-center">
-                                                    <span class="badge-count"><?= (int) ($row['total_batal'] ?? 0); ?></span>
-                                                </td>
+                                                <td class="text-center"><?= (int) ($row['total_pemesanan'] ?? 0); ?></td>
+                                                <td class="text-center"><?= (int) ($row['total_booking'] ?? 0); ?></td>
+                                                <td class="text-center"><?= (int) ($row['total_dp'] ?? 0); ?></td>
+                                                <td class="text-center"><?= (int) ($row['total_lunas'] ?? 0); ?></td>
+                                                <td class="text-center"><?= (int) ($row['total_batal'] ?? 0); ?></td>
                                             </tr>
                                         <?php endforeach; ?>
                                     <?php else: ?>
                                         <tr>
-                                            <td colspan="10" class="text-center text-muted py-4">
-                                                Data pembeli tidak ditemukan.
-                                            </td>
+                                            <td colspan="10" class="text-center text-muted py-4">Data pembeli tidak ditemukan.</td>
                                         </tr>
                                     <?php endif; ?>
                                 </tbody>
@@ -512,7 +373,6 @@ $tanggalTtd            = date('d F Y');
                         </div>
                     </div>
                 </div>
-
             </div>
         </div>
     </div>
