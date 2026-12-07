@@ -9,8 +9,12 @@ if (!isset($_SESSION['role']) || $_SESSION['role'] !== 'admin') {
     exit;
 }
 
-$keyword = trim($_GET['keyword'] ?? '');
-$status  = $_GET['status'] ?? 'semua';
+if (!isset($koneksi) || !($koneksi instanceof mysqli)) {
+    die("Koneksi database tidak tersedia.");
+}
+
+$keyword = trim((string) ($_GET['keyword'] ?? ''));
+$status  = (string) ($_GET['status'] ?? 'semua');
 
 $allowedStatuses = ['semua', 'tersedia', 'dipesan', 'terjual'];
 if (!in_array($status, $allowedStatuses, true)) {
@@ -24,7 +28,10 @@ $types  = '';
 if ($keyword !== '') {
     $like = "%{$keyword}%";
     $sql .= " AND (nama_mobil LIKE ? OR CAST(tahun AS CHAR) LIKE ? OR CAST(harga AS CHAR) LIKE ? OR status LIKE ?)";
-    $params = array_merge($params, [$like, $like, $like, $like]);
+    $params[] = $like;
+    $params[] = $like;
+    $params[] = $like;
+    $params[] = $like;
     $types .= 'ssss';
 }
 
@@ -37,23 +44,38 @@ if ($status !== 'semua') {
 $sql .= " ORDER BY id_mobil DESC";
 
 $stmt = mysqli_prepare($koneksi, $sql);
-if ($types !== '') {
-    mysqli_stmt_bind_param($stmt, $types, ...$params);
+if (!$stmt) {
+    die("Query mobil gagal disiapkan: " . htmlspecialchars(mysqli_error($koneksi)));
 }
-mysqli_stmt_execute($stmt);
-$resultMobil = mysqli_stmt_get_result($stmt);
 
+if ($types !== '' && !empty($params)) {
+    $bindArgs = [$stmt, $types];
+    foreach ($params as $key => $val) {
+        $bindArgs[] = &$params[$key];
+    }
+    call_user_func_array('mysqli_stmt_bind_param', $bindArgs);
+}
+
+if (!mysqli_stmt_execute($stmt)) {
+    die("Eksekusi query mobil gagal: " . htmlspecialchars(mysqli_stmt_error($stmt)));
+}
+
+$resultMobil = mysqli_stmt_get_result($stmt);
 $rows = [];
 $totalStokFiltered = 0;
-$totalNilaiFiltered = 0;
+$totalNilaiFiltered = 0.0;
 
-while ($row = mysqli_fetch_assoc($resultMobil)) {
-    $rows[] = $row;
-    $stokItem = (int) ($row['stok'] ?? 0);
-    $hargaItem = (float) ($row['harga'] ?? 0);
-    $totalStokFiltered += $stokItem;
-    $totalNilaiFiltered += ($stokItem * $hargaItem);
+if ($resultMobil) {
+    while ($row = mysqli_fetch_assoc($resultMobil)) {
+        $rows[] = $row;
+        $stokItem = (int) ($row['stok'] ?? 0);
+        $hargaItem = (float) ($row['harga'] ?? 0);
+        $totalStokFiltered += $stokItem;
+        $totalNilaiFiltered += ($stokItem * $hargaItem);
+    }
+    mysqli_free_result($resultMobil);
 }
+mysqli_stmt_close($stmt);
 
 $summarySql = "
     SELECT
@@ -63,11 +85,13 @@ $summarySql = "
     FROM mobil
 ";
 $summaryRes = mysqli_query($koneksi, $summarySql);
-$summary = ($summaryRes ? mysqli_fetch_assoc($summaryRes) : null) ?? [
-    'total_model'   => 0,
-    'total_stok'    => 0,
-    'stok_tersedia' => 0,
-];
+$summary = ($summaryRes instanceof mysqli_result)
+    ? (mysqli_fetch_assoc($summaryRes) ?? ['total_model' => 0, 'total_stok' => 0, 'stok_tersedia' => 0])
+    : ['total_model' => 0, 'total_stok' => 0, 'stok_tersedia' => 0];
+
+if ($summaryRes instanceof mysqli_result) {
+    mysqli_free_result($summaryRes);
+}
 
 $badgeMap = [
     'tersedia' => 'badge-success',
@@ -89,10 +113,6 @@ $labelStatus  = ucfirst($status);
     <link href="../assets/css/sb-admin-2.min.css" rel="stylesheet">
     <link href="../assets/css/admin.css" rel="stylesheet">
     <style>
-        .print-only {
-            display: none !important;
-        }
-
         @media print {
             @page {
                 size: A4 landscape;
@@ -132,10 +152,6 @@ $labelStatus  = ucfirst($status);
                 background: transparent !important;
             }
 
-            .print-only {
-                display: block !important;
-            }
-
             .kop-laporan {
                 text-align: center;
                 border-bottom: 3px double #000;
@@ -159,7 +175,7 @@ $labelStatus  = ucfirst($status);
             }
 
             .info-cetak {
-                display: flex !important;
+                display: flex;
                 justify-content: space-between;
                 align-items: center;
                 font-size: 10pt;
@@ -211,14 +227,6 @@ $labelStatus  = ucfirst($status);
                 font-size: 10pt;
             }
 
-            .ttd-laporan {
-                display: flex !important;
-                justify-content: flex-end;
-                width: 100%;
-                margin-top: 20px;
-                break-inside: avoid;
-            }
-
             .ttd-box {
                 width: 230px;
                 text-align: center;
@@ -241,19 +249,19 @@ $labelStatus  = ucfirst($status);
             <?php include '../includes/topbar.php'; ?>
 
             <div class="container-fluid">
-                <!-- Header Khusus Cetak -->
-                <div class="print-only">
+                <!-- Kop Cetak (hanya muncul saat print) -->
+                <div class="d-none d-print-block">
                     <div class="kop-laporan">
                         <h2>Laporan Data Mobil Showroom Mobil</h2>
                         <p>Rekapitulasi Inventaris Kendaraan, Harga & Status Ketersediaan</p>
                     </div>
                     <div class="info-cetak">
                         <div>
-                            <strong>Total Data:</strong> <?= (int) $summary['total_model']; ?>
+                            <strong>Total Data:</strong> <?= (int) ($summary['total_model'] ?? 0); ?>
                              | 
-                            <strong>Total Stok:</strong> <?= (int) $summary['total_stok']; ?> Unit
+                            <strong>Total Stok:</strong> <?= (int) ($summary['total_stok'] ?? 0); ?> Unit
                              | 
-                            <strong>Stok Tersedia:</strong> <?= (int) $summary['stok_tersedia']; ?> Unit
+                            <strong>Stok Tersedia:</strong> <?= (int) ($summary['stok_tersedia'] ?? 0); ?> Unit
                              | 
                             <strong>Filter Status:</strong> <?= htmlspecialchars($labelStatus); ?>
                         </div>
@@ -280,7 +288,7 @@ $labelStatus  = ucfirst($status);
                         <div class="card border-left-primary shadow-sm h-100 py-2">
                             <div class="card-body py-2">
                                 <div class="text-xs font-weight-bold text-primary text-uppercase mb-1">Total Data Mobil</div>
-                                <div class="h5 mb-0 font-weight-bold text-gray-800"><?= (int) $summary['total_model']; ?></div>
+                                <div class="h5 mb-0 font-weight-bold text-gray-800"><?= (int) ($summary['total_model'] ?? 0); ?></div>
                             </div>
                         </div>
                     </div>
@@ -288,7 +296,7 @@ $labelStatus  = ucfirst($status);
                         <div class="card border-left-success shadow-sm h-100 py-2">
                             <div class="card-body py-2">
                                 <div class="text-xs font-weight-bold text-success text-uppercase mb-1">Stok Tersedia</div>
-                                <div class="h5 mb-0 font-weight-bold text-gray-800"><?= (int) $summary['stok_tersedia']; ?> Unit</div>
+                                <div class="h5 mb-0 font-weight-bold text-gray-800"><?= (int) ($summary['stok_tersedia'] ?? 0); ?> Unit</div>
                             </div>
                         </div>
                     </div>
@@ -296,7 +304,7 @@ $labelStatus  = ucfirst($status);
                         <div class="card border-left-info shadow-sm h-100 py-2">
                             <div class="card-body py-2">
                                 <div class="text-xs font-weight-bold text-info text-uppercase mb-1">Total Stok Keseluruhan</div>
-                                <div class="h5 mb-0 font-weight-bold text-gray-800"><?= (int) $summary['total_stok']; ?> Unit</div>
+                                <div class="h5 mb-0 font-weight-bold text-gray-800"><?= (int) ($summary['total_stok'] ?? 0); ?> Unit</div>
                             </div>
                         </div>
                     </div>
@@ -359,7 +367,7 @@ $labelStatus  = ucfirst($status);
                                             ?>
                                             <tr>
                                                 <td class="text-center"><?= $i + 1; ?></td>
-                                                <td class="font-weight-bold"><?= htmlspecialchars($row['nama_mobil'] ?? '-'); ?></td>
+                                                <td class="font-weight-bold"><?= htmlspecialchars((string) ($row['nama_mobil'] ?? '-')); ?></td>
                                                 <td class="text-center"><?= htmlspecialchars((string) ($row['tahun'] ?? '-')); ?></td>
                                                 <td class="text-right">Rp <?= number_format((float) ($row['harga'] ?? 0), 0, ',', '.'); ?></td>
                                                 <td class="text-center"><?= (int) ($row['stok'] ?? 0); ?></td>
@@ -388,17 +396,15 @@ $labelStatus  = ucfirst($status);
                                 <?php endif; ?>
                             </table>
                         </div>
-                    </div>
-                </div>
 
-                <!-- Tanda Tangan Khusus Cetak -->
-                <div class="print-only">
-                    <div class="ttd-laporan">
-                        <div class="ttd-box">
-                            <div>Mengetahui, <?= htmlspecialchars($tanggalTtd); ?></div>
-                            <div><strong>Admin Showroom</strong></div>
-                            <div class="ttd-space"></div>
-                            <div>( _______________________ )</div>
+                        <!-- TTD Cetak -->
+                        <div class="d-none d-print-flex justify-content-end mt-4">
+                            <div class="ttd-box">
+                                <div>Mengetahui, <?= htmlspecialchars($tanggalTtd); ?></div>
+                                <div><strong>Admin Showroom</strong></div>
+                                <div class="ttd-space"></div>
+                                <div>( _______________________ )</div>
+                            </div>
                         </div>
                     </div>
                 </div>

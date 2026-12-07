@@ -9,6 +9,10 @@ if (!isset($_SESSION['role']) || $_SESSION['role'] !== 'admin') {
     exit;
 }
 
+if (!isset($koneksi) || !($koneksi instanceof mysqli)) {
+    die("Koneksi database tidak tersedia.");
+}
+
 function isValidDateYmd(string $date): bool
 {
     $dt = DateTime::createFromFormat('Y-m-d', $date);
@@ -18,10 +22,10 @@ function isValidDateYmd(string $date): bool
 $defaultAwal  = date('Y-m-01');
 $defaultAkhir = date('Y-m-d');
 
-$tanggalAwal  = $_GET['tanggal_awal'] ?? $defaultAwal;
-$tanggalAkhir = $_GET['tanggal_akhir'] ?? $defaultAkhir;
-$status       = $_GET['status'] ?? 'semua';
-$keyword      = trim($_GET['keyword'] ?? '');
+$tanggalAwal  = (string) ($_GET['tanggal_awal'] ?? $defaultAwal);
+$tanggalAkhir = (string) ($_GET['tanggal_akhir'] ?? $defaultAkhir);
+$status       = (string) ($_GET['status'] ?? 'semua');
+$keyword      = trim((string) ($_GET['keyword'] ?? ''));
 
 if (!isValidDateYmd($tanggalAwal)) {
     $tanggalAwal = $defaultAwal;
@@ -74,31 +78,51 @@ if ($keyword !== '') {
             OR p.status LIKE ?
         )
     ";
-    $params = array_merge($params, [$like, $like, $like, $like]);
+    $params[] = $like;
+    $params[] = $like;
+    $params[] = $like;
+    $params[] = $like;
     $types  .= 'ssss';
 }
 
 $sql .= " ORDER BY p.tanggal_pesan DESC";
 
 $stmt = mysqli_prepare($koneksi, $sql);
-mysqli_stmt_bind_param($stmt, $types, ...$params);
-mysqli_stmt_execute($stmt);
-$resultTransaksi = mysqli_stmt_get_result($stmt);
+if (!$stmt) {
+    die("Query transaksi gagal disiapkan: " . htmlspecialchars(mysqli_error($koneksi)));
+}
 
+if ($types !== '' && !empty($params)) {
+    $bindArgs = [$stmt, $types];
+    foreach ($params as $key => $val) {
+        $bindArgs[] = &$params[$key];
+    }
+    call_user_func_array('mysqli_stmt_bind_param', $bindArgs);
+}
+
+if (!mysqli_stmt_execute($stmt)) {
+    die("Eksekusi query transaksi gagal: " . htmlspecialchars(mysqli_stmt_error($stmt)));
+}
+
+$resultTransaksi = mysqli_stmt_get_result($stmt);
 $dataTransaksi = [];
 $totalTransaksi = 0;
 $jumlahLunas = 0;
 $totalPendapatan = 0.0;
 
-while ($row = mysqli_fetch_assoc($resultTransaksi)) {
-    $dataTransaksi[] = $row;
-    $totalTransaksi++;
+if ($resultTransaksi) {
+    while ($row = mysqli_fetch_assoc($resultTransaksi)) {
+        $dataTransaksi[] = $row;
+        $totalTransaksi++;
 
-    if (($row['status_pemesanan'] ?? '') === 'lunas') {
-        $jumlahLunas++;
-        $totalPendapatan += (float) ($row['total_harga'] ?? 0);
+        if (strtolower(trim((string) ($row['status_pemesanan'] ?? ''))) === 'lunas') {
+            $jumlahLunas++;
+            $totalPendapatan += (float) ($row['total_harga'] ?? 0);
+        }
     }
+    mysqli_free_result($resultTransaksi);
 }
+mysqli_stmt_close($stmt);
 
 $badgeMap = [
     'lunas'   => 'badge-success',
@@ -122,10 +146,6 @@ $filterStatusLbl = ucfirst($status);
     <link href="../assets/css/sb-admin-2.min.css" rel="stylesheet">
     <link href="../assets/css/admin.css" rel="stylesheet">
     <style>
-        .print-only {
-            display: none !important;
-        }
-
         @media print {
             @page {
                 size: A4 landscape;
@@ -165,10 +185,6 @@ $filterStatusLbl = ucfirst($status);
                 background: transparent !important;
             }
 
-            .print-only {
-                display: block !important;
-            }
-
             .kop-laporan {
                 text-align: center;
                 border-bottom: 3px double #000;
@@ -192,7 +208,7 @@ $filterStatusLbl = ucfirst($status);
             }
 
             .info-cetak {
-                display: flex !important;
+                display: flex;
                 justify-content: space-between;
                 align-items: center;
                 font-size: 10pt;
@@ -244,14 +260,6 @@ $filterStatusLbl = ucfirst($status);
                 font-size: 10pt;
             }
 
-            .ttd-laporan {
-                display: flex !important;
-                justify-content: flex-end;
-                width: 100%;
-                margin-top: 20px;
-                break-inside: avoid;
-            }
-
             .ttd-box {
                 width: 230px;
                 text-align: center;
@@ -275,7 +283,7 @@ $filterStatusLbl = ucfirst($status);
 
             <div class="container-fluid">
                 <!-- Kop Cetak (hanya muncul saat print) -->
-                <div class="print-only">
+                <div class="d-none d-print-block">
                     <div class="kop-laporan">
                         <h2>Laporan Transaksi Showroom Mobil</h2>
                         <p>Rekapitulasi Pemesanan, Metode Pembayaran & Pendapatan</p>
@@ -402,19 +410,19 @@ $filterStatusLbl = ucfirst($status);
                                             $rawStatus = strtolower(trim((string) ($row['status_pemesanan'] ?? '')));
                                             $badge = $badgeMap[$rawStatus] ?? 'badge-secondary';
                                             $tglFormatted = !empty($row['tanggal_pesan'])
-                                                ? date('d/m/Y H:i', strtotime($row['tanggal_pesan']))
+                                                ? date('d/m/Y H:i', strtotime((string) $row['tanggal_pesan']))
                                                 : '-';
                                             $metodeBayar = !empty($row['metode_bayar'])
-                                                ? ucfirst(htmlspecialchars($row['metode_bayar']))
+                                                ? ucfirst((string) $row['metode_bayar'])
                                                 : 'Cash';
                                             ?>
                                             <tr>
                                                 <td class="text-center"><?= $index + 1; ?></td>
                                                 <td><?= htmlspecialchars($tglFormatted); ?></td>
-                                                <td class="font-weight-bold"><?= htmlspecialchars($row['nama_pembeli'] ?? '-'); ?></td>
-                                                <td><?= htmlspecialchars($row['nama_mobil'] ?? '-'); ?></td>
+                                                <td class="font-weight-bold"><?= htmlspecialchars((string) ($row['nama_pembeli'] ?? '-')); ?></td>
+                                                <td><?= htmlspecialchars((string) ($row['nama_mobil'] ?? '-')); ?></td>
                                                 <td class="text-right">Rp <?= number_format((float) ($row['total_harga'] ?? 0), 0, ',', '.'); ?></td>
-                                                <td class="text-center"><?= $metodeBayar; ?></td>
+                                                <td class="text-center"><?= htmlspecialchars($metodeBayar); ?></td>
                                                 <td class="text-center">
                                                     <span class="badge <?= $badge; ?> px-2 py-1">
                                                         <?= htmlspecialchars($rawStatus !== '' ? ucfirst($rawStatus) : '-'); ?>
@@ -440,17 +448,15 @@ $filterStatusLbl = ucfirst($status);
                                 </tfoot>
                             </table>
                         </div>
-                    </div>
-                </div>
 
-                <!-- Tanda Tangan Khusus Cetak -->
-                <div class="print-only">
-                    <div class="ttd-laporan">
-                        <div class="ttd-box">
-                            <div>Mengetahui, <?= htmlspecialchars($tanggalTtd); ?></div>
-                            <div><strong>Admin Showroom</strong></div>
-                            <div class="ttd-space"></div>
-                            <div>( _______________________ )</div>
+                        <!-- TTD Cetak -->
+                        <div class="d-none d-print-flex justify-content-end mt-4">
+                            <div class="ttd-box">
+                                <div>Mengetahui, <?= htmlspecialchars($tanggalTtd); ?></div>
+                                <div><strong>Admin Showroom</strong></div>
+                                <div class="ttd-space"></div>
+                                <div>( _______________________ )</div>
+                            </div>
                         </div>
                     </div>
                 </div>

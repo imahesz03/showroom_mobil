@@ -9,7 +9,11 @@ if (!isset($_SESSION['role']) || $_SESSION['role'] !== 'admin') {
     exit;
 }
 
-$keyword = trim($_GET['keyword'] ?? '');
+if (!isset($koneksi) || !($koneksi instanceof mysqli)) {
+    die("Koneksi database tidak tersedia.");
+}
+
+$keyword = trim((string) ($_GET['keyword'] ?? ''));
 
 $sql = "
     SELECT 
@@ -39,8 +43,11 @@ if ($keyword !== '') {
            OR pb.alamat LIKE ?
            OR u.username LIKE ?
     ";
-    $params = [$like, $like, $like, $like];
-    $types  = 'ssss';
+    $params[] = $like;
+    $params[] = $like;
+    $params[] = $like;
+    $params[] = $like;
+    $types .= 'ssss';
 }
 
 $sql .= "
@@ -49,16 +56,31 @@ $sql .= "
 ";
 
 $stmt = mysqli_prepare($koneksi, $sql);
-if ($types !== '') {
-    mysqli_stmt_bind_param($stmt, $types, ...$params);
+if (!$stmt) {
+    die("Query pembeli gagal disiapkan: " . htmlspecialchars(mysqli_error($koneksi)));
 }
-mysqli_stmt_execute($stmt);
-$resultPembeli = mysqli_stmt_get_result($stmt);
 
-$rows = [];
-while ($row = mysqli_fetch_assoc($resultPembeli)) {
-    $rows[] = $row;
+if ($types !== '' && !empty($params)) {
+    $bindArgs = [$stmt, $types];
+    foreach ($params as $key => $val) {
+        $bindArgs[] = &$params[$key];
+    }
+    call_user_func_array('mysqli_stmt_bind_param', $bindArgs);
 }
+
+if (!mysqli_stmt_execute($stmt)) {
+    die("Eksekusi query pembeli gagal: " . htmlspecialchars(mysqli_stmt_error($stmt)));
+}
+
+$resultPembeli = mysqli_stmt_get_result($stmt);
+$rows = [];
+if ($resultPembeli) {
+    while ($row = mysqli_fetch_assoc($resultPembeli)) {
+        $rows[] = $row;
+    }
+    mysqli_free_result($resultPembeli);
+}
+mysqli_stmt_close($stmt);
 
 $summarySql = "
     SELECT
@@ -67,15 +89,17 @@ $summarySql = "
         (SELECT COUNT(DISTINCT id_pembeli) FROM pemesanan WHERE status = 'lunas' AND id_pembeli IS NOT NULL) AS pembeli_lunas
 ";
 $summaryResult = mysqli_query($koneksi, $summarySql);
-$summary = ($summaryResult ? mysqli_fetch_assoc($summaryResult) : null) ?? [
-    'total_pembeli'     => 0,
-    'pembeli_transaksi' => 0,
-    'pembeli_lunas'     => 0,
-];
+$summary = ($summaryResult instanceof mysqli_result)
+    ? (mysqli_fetch_assoc($summaryResult) ?? ['total_pembeli' => 0, 'pembeli_transaksi' => 0, 'pembeli_lunas' => 0])
+    : ['total_pembeli' => 0, 'pembeli_transaksi' => 0, 'pembeli_lunas' => 0];
 
-$totalPembeli          = (int) $summary['total_pembeli'];
-$totalPembeliTransaksi = (int) $summary['pembeli_transaksi'];
-$totalPembeliLunas     = (int) $summary['pembeli_lunas'];
+if ($summaryResult instanceof mysqli_result) {
+    mysqli_free_result($summaryResult);
+}
+
+$totalPembeli          = (int) ($summary['total_pembeli'] ?? 0);
+$totalPembeliTransaksi = (int) ($summary['pembeli_transaksi'] ?? 0);
+$totalPembeliLunas     = (int) ($summary['pembeli_lunas'] ?? 0);
 $tanggalCetak          = date('d/m/Y H:i') . ' WIB';
 $tanggalTtd            = date('d F Y');
 ?>
@@ -89,10 +113,6 @@ $tanggalTtd            = date('d F Y');
     <link href="../assets/css/sb-admin-2.min.css" rel="stylesheet">
     <link href="../assets/css/admin.css" rel="stylesheet">
     <style>
-        .print-only {
-            display: none !important;
-        }
-
         @media print {
             @page {
                 size: A4 landscape;
@@ -132,10 +152,6 @@ $tanggalTtd            = date('d F Y');
                 background: transparent !important;
             }
 
-            .print-only {
-                display: block !important;
-            }
-
             .kop-laporan {
                 text-align: center;
                 border-bottom: 3px double #000;
@@ -159,7 +175,7 @@ $tanggalTtd            = date('d F Y');
             }
 
             .info-cetak {
-                display: flex !important;
+                display: flex;
                 justify-content: space-between;
                 align-items: center;
                 font-size: 10pt;
@@ -203,14 +219,6 @@ $tanggalTtd            = date('d F Y');
                 text-align: center !important;
             }
 
-            .ttd-laporan {
-                display: flex !important;
-                justify-content: flex-end;
-                width: 100%;
-                margin-top: 20px;
-                break-inside: avoid;
-            }
-
             .ttd-box {
                 width: 230px;
                 text-align: center;
@@ -234,7 +242,7 @@ $tanggalTtd            = date('d F Y');
 
             <div class="container-fluid">
                 <!-- Kop Cetak (hanya muncul saat print) -->
-                <div class="print-only">
+                <div class="d-none d-print-block">
                     <div class="kop-laporan">
                         <h2>Laporan Data Pembeli Showroom Mobil</h2>
                         <p>Rekapitulasi Data Pelanggan & Riwayat Status Transaksi</p>
@@ -340,10 +348,10 @@ $tanggalTtd            = date('d F Y');
                                         <?php foreach ($rows as $index => $row): ?>
                                             <tr>
                                                 <td class="text-center"><?= $index + 1; ?></td>
-                                                <td class="font-weight-bold"><?= htmlspecialchars($row['nama'] ?? '-'); ?></td>
-                                                <td><?= htmlspecialchars($row['username'] ?? '-'); ?></td>
-                                                <td><?= htmlspecialchars($row['no_hp'] ?? '-'); ?></td>
-                                                <td><?= htmlspecialchars($row['alamat'] ?? '-'); ?></td>
+                                                <td class="font-weight-bold"><?= htmlspecialchars((string) ($row['nama'] ?? '-')); ?></td>
+                                                <td><?= htmlspecialchars((string) ($row['username'] ?? '-')); ?></td>
+                                                <td><?= htmlspecialchars((string) ($row['no_hp'] ?? '-')); ?></td>
+                                                <td><?= htmlspecialchars((string) ($row['alamat'] ?? '-')); ?></td>
                                                 <td class="text-center"><?= (int) ($row['total_pemesanan'] ?? 0); ?></td>
                                                 <td class="text-center"><?= (int) ($row['total_booking'] ?? 0); ?></td>
                                                 <td class="text-center"><?= (int) ($row['total_dp'] ?? 0); ?></td>
@@ -359,17 +367,15 @@ $tanggalTtd            = date('d F Y');
                                 </tbody>
                             </table>
                         </div>
-                    </div>
-                </div>
 
-                <!-- Tanda Tangan Khusus Cetak -->
-                <div class="print-only">
-                    <div class="ttd-laporan">
-                        <div class="ttd-box">
-                            <div>Mengetahui, <?= htmlspecialchars($tanggalTtd); ?></div>
-                            <div><strong>Admin Showroom</strong></div>
-                            <div class="ttd-space"></div>
-                            <div>( _______________________ )</div>
+                        <!-- TTD Cetak -->
+                        <div class="d-none d-print-flex justify-content-end mt-4">
+                            <div class="ttd-box">
+                                <div>Mengetahui, <?= htmlspecialchars($tanggalTtd); ?></div>
+                                <div><strong>Admin Showroom</strong></div>
+                                <div class="ttd-space"></div>
+                                <div>( _______________________ )</div>
+                            </div>
                         </div>
                     </div>
                 </div>
