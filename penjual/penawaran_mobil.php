@@ -42,9 +42,24 @@ $data = mysqli_query($koneksi, "
     <link href="../assets/css/sb-admin-2.min.css" rel="stylesheet">
     <link href="../assets/css/admin.css" rel="stylesheet">
     <style>
-        .mobil-img { width:80px; height:60px; object-fit:cover; border-radius:5px; cursor: pointer; transition: 0.3s; }
-        .mobil-img:hover { opacity: 0.8; transform: scale(1.05); }
-        .table td { vertical-align:middle; }
+        .mobil-img {
+            width: 80px !important;
+            height: 60px !important;
+            max-width: 80px !important;
+            max-height: 60px !important;
+            object-fit: cover;
+            border-radius: 5px;
+            cursor: pointer;
+            transition: 0.3s;
+            display: inline-block;
+        }
+        .mobil-img:hover {
+            opacity: 0.8;
+            transform: scale(1.05);
+        }
+        .table td {
+            vertical-align: middle;
+        }
     </style>
 </head>
 <body id="page-top">
@@ -62,7 +77,7 @@ $data = mysqli_query($koneksi, "
                 </div>
 
                 <?php if(isset($_SESSION['success'])){ ?>
-                    <div class="alert alert-success"><?= $_SESSION['success']; unset($_SESSION['success']); ?></div>
+                    <div class="alert alert-success"><?= htmlspecialchars($_SESSION['success']); unset($_SESSION['success']); ?></div>
                 <?php } ?>
 
                 <div class="card shadow mb-4">
@@ -84,7 +99,16 @@ $data = mysqli_query($koneksi, "
                                             $foto = !empty($row['foto']) ? "../uploads/" . $row['foto'] : "../assets/img/no-image.png";
                                         ?>
                                         <tr>
-                                            <td><img src="<?= htmlspecialchars($foto) ?>" class="mobil-img" onclick="previewImage('<?= htmlspecialchars($foto) ?>', '<?= htmlspecialchars($row['nama_mobil']) ?>')"></td>
+                                            <td>
+                                                <img 
+                                                    src="<?= htmlspecialchars($foto) ?>" 
+                                                    alt="<?= htmlspecialchars($row['nama_mobil']) ?>"
+                                                    width="80" 
+                                                    height="60"
+                                                    class="mobil-img" 
+                                                    onclick="previewImage('<?= htmlspecialchars($foto, ENT_QUOTES) ?>', '<?= htmlspecialchars($row['nama_mobil'], ENT_QUOTES) ?>')"
+                                                >
+                                            </td>
                                             <td>
                                                 <strong><?= htmlspecialchars($row['nama_mobil']) ?></strong><br>
                                                 <small><?= htmlspecialchars($row['tahun']) ?></small>
@@ -100,19 +124,19 @@ $data = mysqli_query($koneksi, "
                                                     <span class="badge badge-secondary">Belum ada penawaran</span>
                                                 <?php else: ?>
                                                     <span class="badge badge-<?= ($row['status']=='diterima')?'success':(($row['status']=='ditolak')?'danger':'warning') ?>">
-                                                        <?= ucfirst($row['status']) ?>
+                                                        <?= htmlspecialchars(ucfirst($row['status'])) ?>
                                                     </span>
                                                 <?php endif; ?>
                                             </td>
                                             <td>
-                                                <a href="detail_mobil.php?id=<?= $row['id_mobil'] ?>" class="btn btn-sm btn-info mb-1"><i class="fas fa-info-circle"></i> Detail</a>
+                                                <a href="detail_mobil.php?id=<?= (int)$row['id_mobil'] ?>" class="btn btn-sm btn-info mb-1"><i class="fas fa-info-circle"></i> Detail</a>
                                                 
                                                 <?php if(empty($row['id_penawaran']) && ($row['status_mobil'] ?? 'tersedia') == 'tersedia'): ?>
-                                                    <a href="tambah_penawaran.php?id_mobil=<?= $row['id_mobil'] ?>" class="btn btn-sm btn-primary mb-1">Tawar Mobil</a>
+                                                    <a href="tambah_penawaran.php?id_mobil=<?= (int)$row['id_mobil'] ?>" class="btn btn-sm btn-primary mb-1">Tawar Mobil</a>
                                                 <?php else: ?>
                                                     <a href="#" class="btn btn-sm btn-secondary mb-1 disabled" aria-disabled="true" style="pointer-events: none;">Tawar Mobil</a>
-                                                    <?php if($row['status'] == 'menunggu'): ?>
-                                                        <a href="penawaran_mobil.php?hapus=<?= $row['id_penawaran'] ?>" class="btn btn-sm btn-danger mb-1" onclick="return confirm('Yakin hapus?')">Hapus</a>
+                                                    <?php if(($row['status'] ?? '') == 'menunggu'): ?>
+                                                        <a href="penawaran_mobil.php?hapus=<?= (int)$row['id_penawaran'] ?>" class="btn btn-sm btn-danger mb-1" onclick="return confirm('Yakin hapus?')">Hapus</a>
                                                     <?php endif; ?>
                                                 <?php endif; ?>
                                             </td>

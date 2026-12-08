@@ -1,3 +1,3 @@
 <?php
-header("Location: /showroom_mobil/");
-exit;
+header("Location: auth/login.php");
+?>
