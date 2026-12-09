@@ -310,9 +310,9 @@ $filterStatusLbl = ucfirst($status);
                         <h1 class="h3 mb-0 text-gray-800 font-weight-bold">Laporan Transaksi</h1>
                         <small class="text-muted">Daftar transaksi pemesanan dan pembayaran berdasarkan periode.</small>
                     </div>
-                    <button type="button" onclick="window.print()" class="btn btn-primary btn-sm mt-2 mt-sm-0">
-                        <i class="fas fa-print mr-1"></i> Cetak Laporan
-                    </button>
+                    <a href="cetak_laporan_transaksi.php<?= !empty($_SERVER['QUERY_STRING']) ? '?' . htmlspecialchars($_SERVER['QUERY_STRING'], ENT_QUOTES, 'UTF-8') : ''; ?>" target="_blank" class="btn btn-primary btn-sm mt-2 mt-sm-0 d-print-none">
+    <i class="fas fa-print mr-1"></i> Cetak Laporan
+</a>
                 </div>
 
                 <!-- Ringkasan -->
@@ -468,5 +468,6 @@ $filterStatusLbl = ucfirst($status);
 <script src="../assets/vendor/jquery/jquery.min.js"></script>
 <script src="../assets/vendor/bootstrap/js/bootstrap.bundle.min.js"></script>
 <script src="../assets/js/sb-admin-2.min.js"></script>
+
 </body>
 </html>

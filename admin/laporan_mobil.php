@@ -120,7 +120,7 @@ $labelStatus  = ucfirst($status);
             }
 
             html, body {
-                width: 100%;
+                width: 100% !important;
                 background: #fff !important;
                 color: #000 !important;
                 font-family: "Times New Roman", Times, serif;
@@ -131,6 +131,7 @@ $labelStatus  = ucfirst($status);
 
             #accordionSidebar,
             .sidebar,
+            .sidebar.toggled,
             .topbar,
             .navbar,
             .d-print-none {
@@ -152,90 +153,10 @@ $labelStatus  = ucfirst($status);
                 background: transparent !important;
             }
 
-            .kop-laporan {
-                text-align: center;
-                border-bottom: 3px double #000;
-                padding-bottom: 10px;
-                margin-bottom: 12px;
-            }
-
-            .kop-laporan h2 {
-                font-size: 15pt;
-                font-weight: 700;
-                margin: 0 0 4px;
-                text-transform: uppercase;
-                letter-spacing: 0.5px;
-                color: #000;
-            }
-
-            .kop-laporan p {
-                font-size: 10pt;
-                margin: 0;
-                color: #000;
-            }
-
-            .info-cetak {
-                display: flex;
-                justify-content: space-between;
-                align-items: center;
-                font-size: 10pt;
-                margin-bottom: 12px;
-                color: #000;
-            }
-
-            .table-responsive {
-                overflow: visible !important;
-            }
-
-            table.table {
-                width: 100% !important;
-                border-collapse: collapse !important;
-                border: 1px solid #000 !important;
-                margin-bottom: 16px !important;
-            }
-
-            table.table thead {
-                display: table-header-group;
-            }
-
-            table.table tr {
-                break-inside: avoid;
-                page-break-inside: avoid;
-            }
-
-            table.table th,
-            table.table td {
-                border: 1px solid #000 !important;
+            .card,
+            .card * {
+                box-shadow: none !important;
                 border-radius: 0 !important;
-                padding: 6px 8px !important;
-                font-size: 10pt !important;
-                color: #000 !important;
-                white-space: normal !important;
-            }
-
-            table.table th {
-                background-color: #e9ecef !important;
-                font-weight: 700 !important;
-                text-align: center !important;
-            }
-
-            .badge {
-                background: transparent !important;
-                color: #000 !important;
-                padding: 0 !important;
-                font-weight: 600;
-                font-size: 10pt;
-            }
-
-            .ttd-box {
-                width: 230px;
-                text-align: center;
-                font-size: 10.5pt;
-                color: #000;
-            }
-
-            .ttd-space {
-                height: 64px;
             }
         }
     </style>
@@ -249,8 +170,8 @@ $labelStatus  = ucfirst($status);
             <?php include '../includes/topbar.php'; ?>
 
             <div class="container-fluid">
-                <!-- Kop Cetak (hanya muncul saat print) -->
-                <div class="d-none d-print-block">
+                <!-- Kop Cetak -->
+                <div id="areaKopCetak" class="d-none d-print-block">
                     <div class="kop-laporan">
                         <h2>Laporan Data Mobil Showroom Mobil</h2>
                         <p>Rekapitulasi Inventaris Kendaraan, Harga & Status Ketersediaan</p>
@@ -277,9 +198,9 @@ $labelStatus  = ucfirst($status);
                         <h1 class="h3 mb-0 text-gray-800 font-weight-bold">Laporan Data Mobil</h1>
                         <small class="text-muted">Rekap data mobil berdasarkan kata kunci dan status.</small>
                     </div>
-                    <button type="button" onclick="window.print()" class="btn btn-primary btn-sm mt-2 mt-sm-0">
-                        <i class="fas fa-print mr-1"></i> Cetak Laporan
-                    </button>
+<a href="cetak_laporan_mobil.php<?= !empty($_SERVER['QUERY_STRING']) ? '?' . htmlspecialchars($_SERVER['QUERY_STRING'], ENT_QUOTES, 'UTF-8') : ''; ?>" target="_blank" class="btn btn-primary btn-sm mt-2 mt-sm-0 d-print-none">
+    <i class="fas fa-print mr-1"></i> Cetak Laporan
+</a>
                 </div>
 
                 <!-- Ringkasan -->
@@ -340,12 +261,12 @@ $labelStatus  = ucfirst($status);
                 </div>
 
                 <!-- Tabel -->
-                <div class="card shadow-sm mb-4">
+                <div class="card shadow-sm mb-4" id="cardTabelLaporan">
                     <div class="card-header py-3 d-flex justify-content-between align-items-center bg-white d-print-none">
                         <h6 class="m-0 font-weight-bold text-primary">Detail Data Mobil</h6>
                         <small class="text-muted"><?= htmlspecialchars($tanggalCetak); ?></small>
                     </div>
-                    <div class="card-body">
+                    <div class="card-body" id="areaTabelCetak">
                         <div class="table-responsive">
                             <table class="table table-bordered table-hover mb-0">
                                 <thead class="thead-light">
@@ -416,5 +337,6 @@ $labelStatus  = ucfirst($status);
 <script src="../assets/vendor/jquery/jquery.min.js"></script>
 <script src="../assets/vendor/bootstrap/js/bootstrap.bundle.min.js"></script>
 <script src="../assets/js/sb-admin-2.min.js"></script>
+
 </body>
 </html>
